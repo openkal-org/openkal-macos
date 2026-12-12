@@ -288,10 +288,10 @@ UTest conformance_process_task_test{"conformance_process_task", [] {
             // states. Nothing below applies --- and the log says which of the two
             // this run was, for the reason given at the observation further down.
             say("  stop-request: declined, and the position is not claimed\n");
-            check((kal_props(kal::iface::process.bits) & kal::macros::KAL_PROCESS_PROP_STOP_REQUESTED_M) == 0,
+            check(!kal::process::has(kal::process::stop_requested),
                   "an implementation that answers no word does not claim the position");
         } else {
-            check((kal_props(kal::iface::process.bits) & kal::macros::KAL_PROCESS_PROP_STOP_REQUESTED_M) != 0,
+            check(kal::process::has(kal::process::stop_requested),
                   "an implementation that answers a word claims the position");
             check(*word == 0, "and nothing has asked this program to end yet");
 
