@@ -560,12 +560,9 @@ jobs:
             sleep 60
           done
           mcpp self config --mirror GLOBAL
-      # THE OPENKAL 0.27 FAMILY BEFORE ITS PLATFORM GROUP (0.25.0): the specification, the C library
-      # and the C++ run-time above this package are their converged lines, the layers replaced key by
-      # key, until openkal-platform 0.33.0 names their releases (openkal-musl 0.31.0,
-      # openkal-llvm-runtime 0.22.0). The platform's build program builds mcpp.plugins over
-      # mcpplibs.os 0.4.5, which accepts openkal below 0.27; the root's override gives it os's
-      # converged line, whose openkal is the same checkout as the project's.
+      # THE OPENKAL 0.27 FAMILY BEFORE ITS PLATFORM GROUP (0.25.0): the row's platform is
+      # openkal-platform's branch, which names the family by its branches (the C library, the C++
+      # run-time, the build program's mcpp.plugins over mcpplibs.os 0.4.14) until 0.33.0 is released.
       - name: A release build, this package as the kernel-abi layer
         run: |
           set -euo pipefail
@@ -577,16 +574,10 @@ jobs:
           [targets.zeroing]
           kind = "bin"
           main = "src/main.c"
-          [dependencies]
-          mcpplibs.openkal = { git = "https://github.com/openkal-org/openkal.git", branch = "eco/converge", override = true }
-          mcpplibs.os = { git = "https://github.com/mcpplibs/os.git", branch = "eco/converge", override = true }
           [target.x86_64-macos-musl]
-          platform = "openkal-platform@0.32.1"
+          platform = { name = "openkal-platform", git = "https://github.com/openkal-org/openkal-platform.git", branch = "eco/converge" }
           [target.x86_64-macos-musl.layers]
           kernel-abi = { path = "../openkal-macos" }
-          compiler-runtime = { name = "openkal-llvm-runtime", git = "https://github.com/openkal-org/openkal-llvm-runtime.git", branch = "eco/converge" }
-          "c++-abi" = { name = "openkal-llvm-runtime", git = "https://github.com/openkal-org/openkal-llvm-runtime.git", branch = "eco/converge" }
-          c-abi = { name = "openkal-musl", git = "https://github.com/openkal-org/openkal-musl.git", branch = "eco/converge", default-features = false, features = ["posix", "malloc-mimalloc"] }
           TOML
           cat > probe/src/main.c <<'C'
           #include <stdio.h>
