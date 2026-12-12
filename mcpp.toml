@@ -15,7 +15,7 @@ license     = "Apache-2.0"
 # of them by name.
 provides    = ["mcpp:kernel-abi=openkal"]
 authors     = ["mcpplibs"]
-repo        = "https://github.com/mcpplibs/openkal-macos"
+repo        = "https://github.com/openkal-org/openkal-macos"
 
 # WHICH INTERFACES OF THAT LAYER THIS PACKAGE PROVIDES (mcpp 2026.9.20.1).
 # The engine compares this set against a consumer's `requires-interfaces` at
@@ -64,7 +64,7 @@ provides-interfaces = [
 [dependencies]
 # Every patch release of the specification's minor version 0.27, the converged
 # surface this package exports (clause 8).
-openkal = { git = "https://github.com/mcpplibs/openkal.git", branch = "eco/converge" }   # "^0.27.0" once released
+openkal = { git = "https://github.com/openkal-org/openkal.git", branch = "eco/converge" }   # "^0.27.0" once released
 
 [build]
 # The flags are attached to this package's own sources rather than to the whole

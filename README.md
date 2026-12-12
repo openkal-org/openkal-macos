@@ -1,6 +1,6 @@
 # openkal-macos
 
-An implementation of [openkal](https://github.com/mcpplibs/openkal) for macOS,
+An implementation of [openkal](https://github.com/openkal-org/openkal) for macOS,
 written on the kernel's own calls.
 
 ```toml
@@ -522,7 +522,7 @@ suite that differed between implementations would be testing implementations
 rather than the specification.
 
 ```bash
-git clone https://github.com/mcpplibs/openkal .spec
+git clone https://github.com/openkal-org/openkal .spec
 bash .spec/tools/run-conformance.sh openkal-macos . full,optional
 ```
 
