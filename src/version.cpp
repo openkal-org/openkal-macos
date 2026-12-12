@@ -1,6 +1,8 @@
 #include "sys.h"
 #include "internal.h"
 
+namespace okm { kal_uintptr event_props(); }   // event.cpp (openkal 0.27.1)
+
 // What this implementation says about itself before it is used. Both answers are
 // constants; openkal/version.h states why they belong to no interface.
 extern "C" {
@@ -22,7 +24,10 @@ kal_u64 kal_interfaces(void) {
          | KAL_IFACE_PROF     | KAL_IFACE_DEBUG
          // openkal.secret (0.24.3, openkal 0.26.2): the user's keychain,
          // through the system's own tool (secret.cpp).
-         | KAL_IFACE_SECRET;
+         | KAL_IFACE_SECRET
+         // openkal.event (0.25.1, openkal 0.27.1): many sources in one wait,
+         // over kqueue (event.cpp).
+         | KAL_IFACE_EVENT;
 }
 
 // Each interface's properties, from the unit that implements it (openkal 0.27).
@@ -37,6 +42,7 @@ kal_uintptr kal_props(kal_u64 iface) {
     if (iface == KAL_IFACE_PROF)     return okm_prof_props();
     if (iface == KAL_IFACE_DEBUG)    return okm_debug_props();
     if (iface == KAL_IFACE_DATAGRAM) return okm_datagram_props();
+    if (iface == KAL_IFACE_EVENT)    return okm::event_props();
     // A link reaches an address, and a local stream carries descriptors beside its bytes
     // (SCM_RIGHTS), the convention this system's programs share.
     if (iface == KAL_IFACE_CONN)     return okm_net_props() | KAL_CONN_PROP_ADDRESS | KAL_CONN_PROP_STREAM_HANDLES;
