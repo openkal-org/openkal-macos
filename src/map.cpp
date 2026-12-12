@@ -25,7 +25,10 @@ int kal_map_file(kal_file f, kal_u64 offset, kal_uintptr length, kal_uintptr how
     okm::kstat64 st{};
     const okm_long s = okm::sys(okm::nr_fstat64, fd, reinterpret_cast<okm_long>(&st));
     if (okm::failed(s)) return okm::translate(s);
-    if ((okm::stat_mode(st) & okm::s_ifmt) != okm::s_ifreg) return kal_err_not_supported;
+    // A regular file, or a file with no name (clause 7.23): a POSIX shared memory object, whose
+    // status on this system carries its permission bits and no file type.
+    const auto type = okm::stat_mode(st) & okm::s_ifmt;
+    if (type != okm::s_ifreg && type != 0) return kal_err_not_supported;
     const kal_u64 size = st.size > 0 ? static_cast<kal_u64>(st.size) : 0;
     if (offset > size || static_cast<kal_u64>(length) > size - offset) return kal_err_invalid;
     const okm_long prot  = okm::prot_read | ((how & KAL_MAP_WRITE) ? okm::prot_write : 0);
