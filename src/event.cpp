@@ -9,8 +9,9 @@
 // queue's own user filter.
 //
 // WHAT IS PERFORMED NEVER BLOCKS. A read after readiness returns what is there. A write moves at
-// most the room the filter reported (its `data'), so it completes with how much it moved, as
-// clause 7.24 states. A regular file's filter reports only what lies before its end, so a read at
+// most the room the filter reported (its `data') at each report and keeps its place, so it
+// completes once with the whole buffer or with the condition that stopped it, as kal_stream_write
+// does (clauses 7.4, 7.24). A regular file's filter reports only what lies before its end, so a read at
 // the end would never be reported: a regular file's operation is performed at submission, which a
 // disk transfer is in every environment.
 //
@@ -65,6 +66,7 @@ struct op {
     kal_uintptr   word = 0;       // the handle as the caller gave it
     void*         buf = nullptr;
     kal_uintptr   len = 0;
+    kal_uintptr   moved = 0;      // a write's progress: what earlier reports moved
     kal_message*  msg = nullptr;
 };
 
@@ -156,12 +158,24 @@ void perform(queue* q, op& o, okm_uptr room) {
             break;
         }
         case op_kind::write: {
-            const kal_uintptr n = o.len < room ? o.len : room;
-            okm_long r;
-            do r = okm::sys(okm::nr_write, o.ident, reinterpret_cast<okm_long>(o.buf), static_cast<okm_long>(n));
-            while (okm::interrupted(r));
-            if (r == -okm::e_again) return;   // reported and full again: waits on
-            result = okm::failed(r) ? -okm::translate(r) : static_cast<kal_intptr>(r);
+            // The room reported now; the rest at the next report (clause 7.4: the whole buffer, or
+            // the condition that prevented it). A file, unbounded, is written whole.
+            okm_long r = 0;
+            while (o.moved < o.len) {
+                const kal_uintptr want = o.len - o.moved;
+                const kal_uintptr n = want < room ? want : room;
+                do r = okm::sys(okm::nr_write, o.ident, reinterpret_cast<okm_long>(static_cast<const char*>(o.buf) + o.moved),
+                                static_cast<okm_long>(n));
+                while (okm::interrupted(r));
+                if (okm::failed(r)) break;
+                o.moved += static_cast<kal_uintptr>(r);
+                if (room != ~okm_uptr{0}) {
+                    if (o.moved < o.len) return;   // the rest at the next report
+                    break;
+                }
+            }
+            if (r == -okm::e_again) return;   // full again: waits on with its place kept
+            result = okm::failed(r) ? -okm::translate(r) : static_cast<kal_intptr>(o.len);
             break;
         }
         case op_kind::recv: {
