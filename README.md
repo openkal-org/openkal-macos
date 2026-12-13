@@ -5,16 +5,26 @@ written on the kernel's own calls.
 
 ```toml
 [dependencies]
-openkal = "0.27.0"
+openkal = "0.27.1"
 
 [target.'cfg(os = "macos")'.dependencies]
-openkal-macos = "0.25.0"
+openkal-macos = "0.25.1"
 ```
 
 Its purpose is as much to test the specification as to be used. A specification
 satisfied only by the system it was written against has not been shown to be
 portable, however many programs that system hosts; a second implementation on a
 different system is what turns the claim into an observation.
+
+## What 0.25.1 adds (openkal 0.27.1)
+
+**`openkal.event`** (`src/event.cpp`): many sources in one wait, over a kqueue. The submitted
+operation is performed inside the caller's own `kal_event_wait` once its filter reports, so nothing
+watches between two waits; a write moves at most the room its filter reported. A regular file's
+filter reports only what lies before its end, so a file's operation is performed at submission. A
+program's end is its process filter (`NOTE_EXIT`), and a program that ended before the filter was
+added is answered at submission. Every resource is stated; a post rings the queue's user filter.
+Releasing a source (`kal_close`) completes what is submitted upon it with `kal_err_closed`.
 
 ## What 0.25.0 changes (openkal 0.27)
 

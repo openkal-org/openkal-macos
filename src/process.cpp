@@ -1651,3 +1651,15 @@ int kal_process_job_retire(kal_job job, const char* reference, kal_uintptr lengt
     return kal_process_job_observe(job,reference,length,state);
 }
 }
+
+// THE PROGRAM A STARTED PROGRAM'S END IS WAITED UPON WITH (openkal.event, 0.25.1): its number,
+// for the queue's process filter. Only a program this one started is waited for
+// (kal_process_wait): this program itself is kal_err_invalid, a program found by its number
+// kal_err_not_supported. Negated, as the error is.
+namespace okm {
+int process_pid(kal_process h) {
+    if (h.h == 0 || handle_kind(h) == kind_self) return -kal_err_invalid;
+    if (handle_kind(h) == kind_opened) return -kal_err_not_supported;
+    return static_cast<int>(handle_pid(h));
+}
+}

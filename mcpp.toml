@@ -1,7 +1,7 @@
 [package]
 namespace   = "mcpplibs"
 name        = "openkal-macos"
-version     = "0.25.0"
+version     = "0.25.1"
 description = "An implementation of openkal for macOS, written on the kernel's own calls. Its purpose is as much to test the specification as to be used."
 license     = "Apache-2.0"
 
@@ -59,12 +59,13 @@ provides-interfaces = [
     "openkal.prof",
     "openkal.debug",
     "openkal.secret",
+    "openkal.event",
 ]
 
 [dependencies]
 # Every patch release of the specification's minor version 0.27, the converged
 # surface this package exports (clause 8).
-openkal = "^0.27.0"
+openkal = { git = "https://github.com/openkal-org/openkal.git", branch = "eco/converge" }   # "^0.27.1" once released
 
 [build]
 # The flags are attached to this package's own sources rather than to the whole
@@ -123,4 +124,4 @@ standalone = { defines = ["OKM_STANDALONE"] }
 [dev-dependencies]
 mcpplibs.mtest = "0.5.2"
 # mtest reaches mcpplibs.os, whose converged line (openkal 0.27) is used until it is released.
-mcpplibs.os = "0.4.14"
+mcpplibs.os = { git = "https://github.com/mcpplibs/os.git", branch = "eco/converge" }   # "0.4.14" once released
