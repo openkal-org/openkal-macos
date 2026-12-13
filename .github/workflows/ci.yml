@@ -575,7 +575,7 @@ jobs:
           kind = "bin"
           main = "src/main.c"
           [target.x86_64-macos-musl]
-          platform = { name = "openkal-platform", git = "https://github.com/openkal-org/openkal-platform.git", branch = "eco/converge" }
+          platform = "openkal-platform@0.33.0"
           [target.x86_64-macos-musl.layers]
           kernel-abi = { path = "../openkal-macos" }
           TOML
