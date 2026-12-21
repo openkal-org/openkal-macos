@@ -560,6 +560,10 @@ jobs:
             sleep 60
           done
           mcpp self config --mirror GLOBAL
+      # A PATCH OF OPENKAL NEWER THAN THE GROUP NAMES (0.25.2 asks for ^0.27.2; 0.33.0 names
+      # 0.27.1) is the project's choice over the group's (mcpp's `override', which only the root
+      # may state), as 0.24.3 was built: a patch adds only what an implementation may decline, so
+      # the group's C library builds against it unchanged.
       # THE OPENKAL 0.27 FAMILY BEFORE ITS PLATFORM GROUP (0.25.0): the row's platform is
       # openkal-platform's branch, which names the family by its branches (the C library, the C++
       # run-time, the build program's mcpp.plugins over mcpplibs.os 0.4.14) until 0.33.0 is released.
@@ -574,6 +578,8 @@ jobs:
           [targets.zeroing]
           kind = "bin"
           main = "src/main.c"
+          [dependencies]
+          mcpplibs.openkal = { version = "0.27.2", override = true }
           [target.x86_64-macos-musl]
           platform = "openkal-platform@0.33.0"
           [target.x86_64-macos-musl.layers]
