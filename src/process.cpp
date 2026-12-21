@@ -113,6 +113,14 @@ struct profile {
     }
 };
 
+// OFF THE NETWORK (0.27.2): no IP endpoint of either family is reached, bound
+// or listened at, the loopback's included; a socket of this system's own
+// domain (a named connection, clause 7.22) is left as it is.
+constexpr char kNoNetwork[] =
+    "(deny network-outbound (remote ip \"*:*\"))\n"
+    "(deny network-bind (local ip \"*:*\"))\n"
+    "(deny network-inbound (local ip \"*:*\"))\n";
+
 constexpr char     kPreopens[]  = "KAL_PREOPENS=";
 constexpr okm_uptr kPreopensLen = sizeof kPreopens - 1;
 constexpr okm_uptr kPidDigits   = 10;
@@ -612,25 +620,37 @@ okm_long group_members(okm_long unit, int* out, okm_long cap) {
     return live;
 }
 
-kal_u32 unit_use(okm_long unit, okm_u64& memory) {
-    int pids[1024];
-    const okm_long n = group_members(unit, pids, 1024);
-    memory = 0;
-    kal_u32 count = 0;
-    for (okm_long i = 0; i < n; ++i) {
-        okm_u64 now = 0, peak = 0;
-        if (!footprint(pids[i], now, peak)) continue;
-        memory += now;
-        ++count;
+// A program's time, user and system, its own and that of the programs it
+// collected (RUSAGE_INFO_V1: `ri_child_user_time' and `ri_child_system_time'),
+// in nanoseconds.
+bool whole_time(okm_long pid, okm_u64& out) {
+    alignas(8) unsigned char ri[400] = {};       // rusage_info_v1 and some
+    const okm_long r = okm::sys(okm::nr_proc_info, 9 /* PROC_INFO_CALL_PIDRUSAGE */, pid,
+                                1 /* RUSAGE_INFO_V1 */, 0, reinterpret_cast<okm_long>(ri), 0);
+    if (okm::failed(r)) return false;
+    okm_u64 ticks = 0;
+    constexpr int kAt[] = { 16, 24, 96, 104 };   // user, system, the children's user and system
+    for (const int at : kAt) {
+        okm_u64 v = 0;
+        okm::copy(reinterpret_cast<char*>(&v), reinterpret_cast<const char*>(ri + at), 8);
+        ticks += v;
     }
-    return count;
+    okm_u32 n = 1, d = 1;
+    okm::timebase(n, d);
+    out = ticks / d * n + ticks % d * n / d;
+    return true;
 }
 
-// A unit this program limited. `killed' names the programs the supervisor
-// ended for the limit: an ended program's group is not something this kernel
-// reports reliably once it has ended, so the programs are recorded as they are
-// ended.
-struct limited { okm_long unit; okm_u64 limit; int ended; int count; int killed[64]; };
+// A unit this program limited or asked about. `killed' names the programs the
+// supervisor ended for a limit: an ended program's group is not something this
+// kernel reports reliably once it has ended, so the programs are recorded as
+// they are ended.
+struct limited {
+    okm_long unit; okm_u64 limit; int ended; int count; int killed[64];
+    okm_u64 processor;   // 0.25.2: nanoseconds of the unit's time; 0 for none
+    okm_u64 departed;    // 0.25.2: the time of its programs collected outside it
+    okm_u64 reported;    // 0.25.2: the most it was reported to have used
+};
 constexpr int kLimited = 64;
 limited g_limited[kLimited];
 volatile int g_limited_lock = 0;
@@ -641,26 +661,92 @@ limited* row_of(okm_long unit) {
     for (auto& r : g_limited) if (r.unit == unit) return &r;
     return nullptr;
 }
+bool holds_a_limit(const limited& r) { return r.unit != 0 && (r.limit != 0 || r.processor != 0) && !r.ended; }
+
+// WHAT A UNIT'S PROGRAMS USED (0.25.2, openkal 0.27.2), as on Linux: this
+// kernel accounts no process group, so the unit's time is its members' own and
+// their collected children's, and the time last seen of a member collected
+// outside the unit (the program started here, seen once more as it is
+// collected; one whose parent ended), kept from the unit's first usage or
+// limit. It never decreases.
+struct seen { okm_long unit, pid, parent; okm_u64 start, total; int present; };
+constexpr int kSeen = 256;
+seen g_seen[kSeen];
+
+kal_u32 unit_use(okm_long unit, okm_u64& memory, okm_u64& time, int* pids, okm_long& n) {
+    n = group_members(unit, pids, 1024);
+    memory = 0;
+    time = 0;
+    kal_u32 count = 0;
+    struct listed { okm_long pid, parent; okm_u64 start, total; };
+    listed members[128];
+    int count_listed = 0;
+    for (okm_long i = 0; i < n; ++i) {
+        okm_u64 now = 0, peak = 0;
+        if (!footprint(pids[i], now, peak)) continue;
+        memory += now;
+        ++count;
+        okm_u64 total = 0;
+        if (!whole_time(pids[i], total)) continue;
+        time += total;
+        bsdinfo b{};
+        if (count_listed < 128 && bsd(pids[i], b))
+            members[count_listed++] = listed{ pids[i], static_cast<okm_long>(b.ppid),
+                                              b.start_sec * 1000000ull + b.start_usec, total };
+    }
+    lock_limited();
+    if (limited* r = row_of(unit)) {
+        for (auto& e : g_seen) if (e.unit == unit) e.present = 0;
+        for (int i = 0; i < count_listed; ++i) {
+            const listed& m = members[i];
+            seen* e = nullptr;
+            seen* free_slot = nullptr;
+            for (auto& candidate : g_seen) {
+                if (candidate.unit == unit && candidate.pid == m.pid && candidate.start == m.start) { e = &candidate; break; }
+                if (candidate.unit == 0 && free_slot == nullptr) free_slot = &candidate;
+            }
+            if (e == nullptr && free_slot != nullptr) { e = free_slot; *e = seen{ unit, m.pid, 0, m.start, 0, 0 }; }
+            if (e == nullptr) continue;
+            e->parent = m.parent;
+            if (m.total > e->total) e->total = m.total;
+            e->present = 1;
+        }
+        // Gone: into a member's record if a member was its parent, otherwise
+        // out of the unit. Where not every program was listed, none is.
+        const bool whole = static_cast<okm_long>(count_listed) == n;
+        for (auto& e : g_seen) {
+            if (e.unit != unit || e.present) continue;
+            if (!whole) { e.present = 1; continue; }
+            bool into_a_member = false;
+            for (int i = 0; i < count_listed && !into_a_member; ++i) into_a_member = members[i].pid == e.parent;
+            if (!into_a_member) r->departed += e.total;
+            e = seen{};
+        }
+        time += r->departed;
+        if (time < r->reported) time = r->reported;
+        r->reported = time;
+    }
+    unlock_limited();
+    return count;
+}
 
 void supervise(void*) {
     for (;;) {
         okm_u64 worst = 0;
+        okm_u64 wait_ns = 500000000ull;
         bool any = false;
         for (int i = 0; i < kLimited; ++i) {
             lock_limited();
             const limited r = g_limited[i];
             unlock_limited();
-            if (r.unit == 0 || r.limit == 0 || r.ended) continue;
+            if (!holds_a_limit(r)) continue;
             any = true;
             int pids[1024];
-            const okm_long n = group_members(r.unit, pids, 1024);
-            okm_u64 memory = 0;
-            for (okm_long k = 0; k < n; ++k) {
-                okm_u64 now = 0, peak = 0;
-                if (footprint(pids[k], now, peak)) memory += now;
-            }
+            okm_long n = 0;
+            okm_u64 memory = 0, time = 0;
+            unit_use(r.unit, memory, time, pids, n);
             if (n == 0) continue;
-            if (memory > r.limit) {
+            if ((r.limit != 0 && memory > r.limit) || (r.processor != 0 && time > r.processor)) {
                 // Recorded before they are ended, so that a wait that returns
                 // because of the end already finds why.
                 lock_limited();
@@ -673,19 +759,32 @@ void supervise(void*) {
                 okm::sys(okm::nr_kill, -r.unit, 9 /* SIGKILL */);
                 continue;
             }
-            const okm_u64 share = memory * 1000 / r.limit;
-            if (share > worst) worst = share;
+            if (r.limit != 0) {
+                const okm_u64 share = memory * 1000 / r.limit;
+                if (share > worst) worst = share;
+            }
+            // Time is spent at most as fast as the processors run: looked at
+            // again after half of the time left over their number.
+            if (r.processor != 0) {
+                kal_uintptr processors = kal_task_parallelism();
+                if (processors == 0) processors = 1;
+                const okm_u64 within = (r.processor - time) / (2 * processors);
+                if (within < wait_ns) wait_ns = within;
+            }
         }
         if (!any) {
             __atomic_store_n(&g_supervising, 0, __ATOMIC_RELEASE);
             lock_limited();
             bool again = false;
-            for (const auto& r : g_limited) if (r.unit && r.limit && !r.ended) again = true;
+            for (const auto& r : g_limited) if (holds_a_limit(r)) again = true;
             unlock_limited();
             if (!again || __atomic_exchange_n(&g_supervising, 1, __ATOMIC_ACQ_REL)) return;
             continue;
         }
-        kal_time_sleep((worst < 500 ? 500u : worst < 800 ? 200u : 100u) * 1000u * 1000u);
+        const okm_u64 memory_ns = (worst < 500 ? 500u : worst < 800 ? 200u : 100u) * 1000000ull;
+        if (memory_ns < wait_ns) wait_ns = memory_ns;
+        if (wait_ns < 10000000ull) wait_ns = 10000000ull;
+        kal_time_sleep(wait_ns);
     }
 }
 
@@ -859,7 +958,8 @@ int kal_process_spawn(const kal_spawn* how,
     constexpr kal_uintptr nulls = KAL_SPAWN_NULL_IN | KAL_SPAWN_NULL_OUT | KAL_SPAWN_NULL_ERR;
     constexpr kal_uintptr preferences = KAL_SPAWN_RESOURCES_BALANCED | KAL_SPAWN_RESOURCES_PERFORMANCE
                                       | KAL_SPAWN_RESOURCES_ECONOMY;
-    if (how->flags & ~(nulls | preferences | KAL_SPAWN_CONFINE | KAL_SPAWN_FOREGROUND | KAL_SPAWN_NO_TERMINAL))
+    if (how->flags & ~(nulls | preferences | KAL_SPAWN_CONFINE | KAL_SPAWN_FOREGROUND | KAL_SPAWN_NO_TERMINAL
+                       | KAL_SPAWN_NO_NETWORK))
         return kal_err_not_supported;
     // THE TERMINAL'S FOREGROUND AND NONE AT ALL (0.26.3, clauses 7.20 and 7.21).
     const bool foreground = (how->flags & KAL_SPAWN_FOREGROUND) != 0;
@@ -881,6 +981,10 @@ int kal_process_spawn(const kal_spawn* how,
     const kal_uintptr preference = how->flags & preferences;
     if ((preference & (preference - 1)) != 0) return kal_err_invalid;
     const bool confine = (how->flags & KAL_SPAWN_CONFINE) != 0;
+    // OFF THE NETWORK (0.27.2): rules of the same sandbox, alone or after a
+    // confinement's.
+    const bool no_network = (how->flags & KAL_SPAWN_NO_NETWORK) != 0;
+    const bool sandboxed = confine || no_network;
     // THE NULL DEVICE BESIDE A STREAM AT ONE POSITION is two answers to one
     // question (openkal 0.22, clause 7.15).
     if (streams != nullptr
@@ -972,7 +1076,11 @@ int kal_process_spawn(const kal_spawn* how,
     if (confine) {
         const int built = rules.build(granted, grant_rights, how->grant_count, whole);
         if (built != kal_ok) return built;
+    } else if (no_network) {
+        if (!rules.reserve(0, "")) return kal_err_no_memory;
+        if (!rules.put("(version 1)\n(allow default)\n")) return kal_err_no_space;
     }
+    if (no_network && !rules.put(kNoNetwork)) return kal_err_no_space;
 
     const okm_long in = streams ? static_cast<okm_long>(streams->in.h)  : 0;
     const okm_long ou = streams ? static_cast<okm_long>(streams->out.h) : 0;
@@ -996,9 +1104,9 @@ int kal_process_spawn(const kal_spawn* how,
     // library's locks must be consistent there. Any other start calls nothing
     // there, and duplicates without the protocol, as before.
     bool is_duplicate = false;
-    if (confine) okm::fork_prepare();
+    if (sandboxed) okm::fork_prepare();
     const okm_long child = okm::duplicate(is_duplicate);
-    if (confine && !is_duplicate) okm::fork_parent();
+    if (sandboxed && !is_duplicate) okm::fork_parent();
     if (okm::failed(child)) { report.close_both(); return okm::translate(child); }
 
     // The duplicate is distinguished by the second value the call returns and
@@ -1006,7 +1114,7 @@ int kal_process_spawn(const kal_spawn* how,
     // reason, and what happens to an implementation that tests the first alone,
     // are in src/sys.h beside the call.
     if (is_duplicate) {
-        if (confine) okm::fork_child();
+        if (sandboxed) okm::fork_child();
         // WHAT THE STARTED PROGRAM RECEIVES IS THE THREE STREAMS AND THE GRANTED
         // DIRECTORIES, AND NOTHING ELSE (SPEC.md clause 7.13).
         //
@@ -1102,9 +1210,10 @@ int kal_process_spawn(const kal_spawn* how,
             okm::sys(46 /* sigaction */, 13 /* SIGPIPE */, reinterpret_cast<okm_long>(&standard), 0);
         }
 
-        // CONFINED: the rules, before the replacement; the sandbox stays across
-        // it. A confinement that could not be made is a start that failed.
-        if (confine) {
+        // CONFINED, OR OFF THE NETWORK: the rules, before the replacement; the
+        // sandbox stays across it and is inherited by every program it starts.
+        // A sandbox that could not be made is a start that failed.
+        if (sandboxed) {
             char* error = nullptr;
             if (sandbox_init_with_parameters(rules.text, 0, nullptr, &error) != 0) {
                 report.say(-okm::e_perm);
@@ -1445,6 +1554,7 @@ void okm_job_close(kal_job j) {
     if (j.h == 0) return;
     lock_limited();
     if (limited* r = row_of(static_cast<okm_long>(j.h))) *r = limited{};
+    for (auto& e : g_seen) if (e.unit == static_cast<okm_long>(j.h)) e = seen{};
     unlock_limited();
 }
 
@@ -1453,10 +1563,19 @@ int kal_process_job_usage(kal_job j, kal_job_usage* out) {
     if (out == nullptr || j.h == 0 || out->self_size < 8) return kal_err_invalid;
     kal_job_usage v{};
     v.self_size = out->self_size;
-    okm_u64 memory = 0;
-    v.members = unit_use(static_cast<okm_long>(j.h), memory);
+    // Asked about, the unit is followed from now on (0.25.2).
+    const okm_long unit = static_cast<okm_long>(j.h);
+    lock_limited();
+    if (row_of(unit) == nullptr)
+        if (limited* r = row_of(0)) *r = limited{ unit, 0, 0, 0, {}, 0, 0, 0 };
+    unlock_limited();
+    okm_u64 memory = 0, time = 0;
+    int pids[1024];
+    okm_long listed = 0;
+    v.members = unit_use(unit, memory, time, pids, listed);
     if (v.members == 0) return kal_err_invalid;
     v.memory_bytes = memory;
+    v.cpu_ns = time;
     const kal_u32 n = out->self_size < sizeof v ? out->self_size : static_cast<kal_u32>(sizeof v);
     okm::copy(reinterpret_cast<char*>(out), reinterpret_cast<const char*>(&v), n);
     return kal_ok;
@@ -1464,14 +1583,15 @@ int kal_process_job_usage(kal_job j, kal_job_usage* out) {
 
 // A LIMIT ON A UNIT (openkal 0.20), supervised.
 int kal_process_job_limit(kal_job j, kal_uintptr kind, kal_u64 value) {
-    if (kind != KAL_JOB_LIMIT_MEMORY || j.h == 0) return kal_err_invalid;
+    if ((kind != KAL_JOB_LIMIT_MEMORY && kind != KAL_JOB_LIMIT_PROCESSOR) || j.h == 0) return kal_err_invalid;
     const okm_long unit = static_cast<okm_long>(j.h);
     lock_limited();
     limited* r = row_of(unit);
     if (r == nullptr && value != 0) r = row_of(0);
     if (r == nullptr) { unlock_limited(); return value == 0 ? kal_ok : kal_err_no_memory; }
-    if (r->unit == 0) *r = limited{ unit, 0, 0, 0, {} };
-    r->limit = value;
+    if (r->unit == 0) *r = limited{ unit, 0, 0, 0, {}, 0, 0, 0 };
+    if (kind == KAL_JOB_LIMIT_MEMORY) r->limit = value;
+    else r->processor = value;
     unlock_limited();
     if (value != 0 && !__atomic_exchange_n(&g_supervising, 1, __ATOMIC_ACQ_REL)) {
         kal_task t{};
@@ -1488,6 +1608,20 @@ int kal_process_job_limit(kal_job j, kal_uintptr kind, kal_u64 value) {
 // running continues, and this environment collects it when the caller exits.
 void okm_process_close(kal_process h) {
     if (h.h == 0 || handle_kind(h) != kind_child) return;
+    // Seen once more before it is collected, if its unit is followed: once
+    // collected, its time is in no record the unit's programs have (0.25.2).
+    {
+        const okm_long group = okm::sys(nr_getpgid, handle_pid(h));
+        lock_limited();
+        const bool followed = !okm::failed(group) && row_of(group) != nullptr;
+        unlock_limited();
+        if (followed) {
+            int pids[1024];
+            okm_long listed = 0;
+            okm_u64 memory = 0, time = 0;
+            unit_use(group, memory, time, pids, listed);
+        }
+    }
     alignas(8) unsigned char info[128] = {};
     okm_long r;
     do r = okm::sys(okm::nr_waitid, 1 /* P_PID */, handle_pid(h), reinterpret_cast<okm_long>(info),
@@ -1514,6 +1648,8 @@ kal_uintptr okm_process_props(void) { return (units_observable() ? KAL_PROCESS_P
   | KAL_PROCESS_PROP_NULL_STREAMS
   | KAL_PROCESS_PROP_FOREGROUND | KAL_PROCESS_PROP_NO_TERMINAL
   | KAL_PROCESS_PROP_CONFINE
+  | KAL_PROCESS_PROP_NO_NETWORK   // 0.25.2 (openkal 0.27.2): the same sandbox's network rules
+  | KAL_PROCESS_PROP_JOB_CPU      // 0.25.2 (openkal 0.27.2): the members' times, summed
 #if defined(__aarch64__)
   // AND IT AGREES WITH `kal_process_stop_requested', WHICH IS A REQUIREMENT
   // AND NOT A COURTESY: the header defines null there as the absence this

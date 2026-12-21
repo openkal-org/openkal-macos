@@ -2,6 +2,26 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.25.2 adds (openkal 0.27.2)
+
+**A started program off the network, and a unit's processor time** (`src/process.cpp`, clause 7.25).
+
+- `KAL_SPAWN_NO_NETWORK`: the started program is put in this system's sandbox before it is replaced
+  (the same `sandbox_init_with_parameters` a confinement uses, alone or after its rules), with rules
+  that refuse reaching, binding or listening at any IP address of either family, the loopback's
+  included (`network-outbound (remote ip)`, `network-bind` and `network-inbound (local ip)`); a socket
+  of the system's own domain, which a named connection is, is left. The sandbox is inherited by every
+  program it starts. `KAL_PROCESS_PROP_NO_NETWORK` is claimed.
+- `kal_job_usage::cpu_ns` (`KAL_PROCESS_PROP_JOB_CPU`): this kernel accounts no process group, so the
+  time is each member's own and its collected children's (`proc_pid_rusage`, `RUSAGE_INFO_V1`, in the
+  kernel's ticks converted by its timebase), with the last time seen of a member collected outside
+  the unit kept, from the unit's first usage or limit, as openkal-linux does; it never decreases.
+- `KAL_JOB_LIMIT_PROCESSOR`: supervised beside the memory ceiling, looked at again after the time left
+  over twice the processors (10 to 500 ms), the whole unit ended with `KAL_TERMINATED_LIMIT`.
+
+Every source compiles for arm64 and x86_64 (`clang++ --target=*-apple-macos13`) against openkal
+0.27.2; the suite runs in this repository's CI.
+
 ## What 0.25.1 adds (openkal 0.27.1)
 
 **`openkal.event`** (`src/event.cpp`): many sources in one wait, over a kqueue. The submitted
