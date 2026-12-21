@@ -6,15 +6,15 @@ implementation on a different system is what turns "portable" from a claim into 
 
 ```toml
 [dependencies]
-openkal = "^0.27.1"
+openkal = "^0.27.2"
 
 [target.'cfg(os = "macos")'.dependencies]
-openkal-macos = "^0.25.1"
+openkal-macos = "^0.25.2"
 ```
 
 | | |
 |---|---|
-| Release | 0.25.1, for openkal 0.27.1 |
+| Release | 0.25.2, for openkal 0.27.2 |
 | Interfaces | every interface of `SURFACE.txt` but `openkal.prof` and `openkal.debug`, which are a loader's (clause 12.3); `openkal.event` over a kqueue |
 | Architectures | `arm64`, `x86_64` |
 | Dependencies | none at run time: the kernel's calls and layouts are in `src/sys.h` |
