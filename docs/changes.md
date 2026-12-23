@@ -27,7 +27,8 @@ bytes of a stream; it arrived with all of them. A rename between two volumes is 
 reported as a failure of the device. A receive submitted to a queue is performed once the whole message is there; a
 sender stopped in the middle of one held the context that waits for them all. A paused program is no longer taken for
 one that has ended: this kernel's `waitid` answers a stop although only the end was asked for (measured on macOS 15.8:
-`CLD_STOPPED`, 17 as the status), and a wait returned 17.
+`CLD_STOPPED`, 17 as the status), and a wait returned 17. `kal_env_image` names the file a program was started from
+where a link was named: this kernel's answer was taken for a refusal, and the link was told.
 
 ## What 0.25.2 adds (openkal 0.27.2)
 

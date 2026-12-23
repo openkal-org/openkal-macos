@@ -163,9 +163,12 @@ kal_intptr kal_env_var_at(kal_uintptr index, char* out, kal_uintptr cap) {
 }
 
 // THE IMAGE THE KERNEL STARTED (0.17): what `proc_pidpath' answers, the
-// kernel's record of the file it mapped (`proc_info', PROC_PIDPATHINFO);
-// where that is refused, `executable_path=' from the vector this kernel passes
-// after the environment, which is the name the kernel was given.
+// kernel's record of the file it mapped (`proc_info', PROC_PIDPATHINFO), which
+// is the file a link leads to; where that is refused, `executable_path=' from
+// the vector this kernel passes after the environment, which is the name the
+// kernel was given. This call answers 0 and writes the name, as `proc_pidpath'
+// reads it; before 0.25.3 the 0 was taken for a refusal, and a program started
+// by a link was told the link.
 // A program built for its environment was loaded by nothing the interface
 // names (clause 12: only an image has a loader to name).
 kal_intptr kal_env_loader(char* out, kal_uintptr cap) {
@@ -175,10 +178,10 @@ kal_intptr kal_env_loader(char* out, kal_uintptr cap) {
 
 kal_intptr kal_env_image(char* out, kal_uintptr cap) {
     char buf[4096];
-    const okm_long n = okm::sys(okm::nr_proc_info, 2 /* PROC_INFO_CALL_PIDINFO */,
-                                okm::sys(okm::nr_getpid), 11 /* PROC_PIDPATHINFO */, 0,
-                                reinterpret_cast<okm_long>(buf), sizeof buf);
-    if (!okm::failed(n) && n > 0) {
+    buf[0] = '\0';
+    if (!okm::failed(okm::sys(okm::nr_proc_info, 2 /* PROC_INFO_CALL_PIDINFO */,
+                              okm::sys(okm::nr_getpid), 11 /* PROC_PIDPATHINFO */, 0,
+                              reinterpret_cast<okm_long>(buf), sizeof buf))) {
         kal_uintptr len = 0; while (len < sizeof buf && buf[len] != '\0') ++len;
         if (len > 0) return give(buf, len, out, cap);
     }
