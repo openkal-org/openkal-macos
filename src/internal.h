@@ -17,6 +17,9 @@ inline constexpr okm_uptr kMessageConn = okm_uptr{1} << 31;
 inline bool message_conn(okm_uptr h) { return (h & kMessageConn) != 0; }
 inline okm_uptr conn_word(okm_uptr h) { return h & ~kMessageConn; }
 
+// process.cpp: how a started program ended, where it has (`ended').
+int child_outcome(okm_long pid, bool block, int* status, int* terminated, bool& ended);
+
 }  // namespace okm
 
 extern "C" {
@@ -51,6 +54,13 @@ void okm_net_close_listener(kal_listener l);
 // kMessageConn and gives one without it.
 int okm_channel_pair(kal_conn* a, kal_conn* b);
 int okm_channel_send(kal_conn c, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count);
+// For the queue (event.cpp), which waits in no call. The bytes a message is on the socket; what follows the
+// first `moved' of them, at most `room' bytes with its descriptors; and what the next message to receive
+// is of which `there' bytes have come, 0 where that is to be found out by receiving it.
+kal_uintptr okm_channel_size(kal_uintptr len, kal_uintptr count);
+int okm_channel_send_part(kal_conn c, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count,
+                          kal_uintptr room, kal_uintptr* moved);
+kal_uintptr okm_channel_next(kal_conn c, kal_uintptr there);
 int okm_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* len,
                         kal_handle* handles, kal_uintptr slots, kal_uintptr* count);
 int okm_channel_limits(kal_uintptr* bytes, kal_uintptr* handles);
@@ -59,11 +69,15 @@ int okm_channel_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_l
 int okm_channel_accept(kal_listener l, kal_conn* out);
 int okm_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_conn* out);
 int okm_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count,
-                    kal_uintptr* sent);
+                    kal_uintptr room, kal_uintptr* sent);
 int okm_stream_receive(int fd, void* bytes, kal_uintptr room, kal_uintptr* got,
                        kal_handle* handles, kal_uintptr slots, kal_uintptr* count);
 bool okm_is_local_stream(int fd);
 kal_uintptr okm_conn_max_handles(void);
+
+// handle.cpp: kal_close of a handle no queue can hold an operation upon, as one just received is; a queue
+// performs a receive with its lock held (event.cpp)
+void okm_release(kal_handle h);
 
 // Each interface's properties (kal_props).
 kal_uintptr okm_random_props(void);

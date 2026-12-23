@@ -568,15 +568,9 @@ bool has_ended(kal_process h) {
         if (b.status == 5 /* SZOMB */) return true;
         return start_mark(b) != static_cast<okm_u32>((h.h >> 32) & 0xffffffu);
     }
-    alignas(8) unsigned char info[128] = {};
-    const okm_long r = okm::sys(okm::nr_waitid, 1 /* P_PID */, handle_pid(h),
-                                reinterpret_cast<okm_long>(info),
-                                0x4 | 0x1 | 0x20 /* WEXITED | WNOHANG | WNOWAIT */);
-    if (r == -10 /* ECHILD */) return true;
-    if (okm::failed(r)) return false;
-    int si_pid = 0;
-    okm::copy(reinterpret_cast<char*>(&si_pid), reinterpret_cast<const char*>(info + 8), sizeof si_pid);
-    return si_pid != 0;
+    bool ended = false;
+    const int e = okm::child_outcome(handle_pid(h), false, nullptr, nullptr, ended);
+    return ended || e == kal_err_not_found;   // collected already
 }
 
 // --- what a program and a unit use, and a limit on a unit (openkal 0.20) ----
@@ -618,6 +612,16 @@ okm_long group_members(okm_long unit, int* out, okm_long cap) {
     okm_long live = 0;
     for (okm_long i = 0; i < n; ++i) if (out[i] > 0) out[live++] = out[i];
     return live;
+}
+
+// Each member that has not ended, with its record.
+template <class F> void each_of_group(okm_long unit, F&& f) {
+    int pids[1024];
+    const okm_long n = group_members(unit, pids, 1024);
+    for (okm_long i = 0; i < n; ++i) {
+        bsdinfo b{};
+        if (bsd(pids[i], b) && b.status != 5 /* SZOMB */) f(pids[i], b);
+    }
 }
 
 // A program's time, user and system, its own and that of the programs it
@@ -804,19 +808,27 @@ namespace okm {
 // How a started program ended, read without collecting it; `block' waits for
 // it. Shared with openkal.timeout. This kernel's `siginfo_t' places the code at
 // 8, the identifier at 12 and the status at 20.
+//
+// A PROGRAM THAT WAS STOPPED IS ANSWERED AS WELL, asked for or not (measured on macOS 15.8 with
+// WEXITED alone: CLD_STOPPED, the signal as the status), and again at every call as long as the
+// report is left (WNOWAIT). It is not the end: the report is taken, which leaves a later one of
+// the end, and the end is asked for again.
 int child_outcome(okm_long pid, bool block, int* status, int* terminated, bool& ended) {
-    alignas(8) unsigned char info[128] = {};
-    okm_long r;
-    do r = okm::sys(okm::nr_waitid, 1 /* P_PID */, pid, reinterpret_cast<okm_long>(info),
-                    0x4 | 0x20 | (block ? 0 : 0x1) /* WEXITED | WNOWAIT [| WNOHANG] */);
-    while (okm::interrupted(r));
+    int si_code = 0, si_status = 0;
     ended = false;
-    if (okm::failed(r)) return okm::translate(r);
-    int si_code = 0, si_pid = 0, si_status = 0;
-    okm::copy(reinterpret_cast<char*>(&si_code), reinterpret_cast<const char*>(info + 8), sizeof si_code);
-    okm::copy(reinterpret_cast<char*>(&si_pid), reinterpret_cast<const char*>(info + 12), sizeof si_pid);
-    okm::copy(reinterpret_cast<char*>(&si_status), reinterpret_cast<const char*>(info + 20), sizeof si_status);
-    if (si_pid == 0 && si_code == 0) return kal_ok;          // not yet
+    for (;;) {
+        alignas(8) unsigned char info[128] = {};
+        okm_long r;
+        do r = okm::sys(okm::nr_waitid, 1 /* P_PID */, pid, reinterpret_cast<okm_long>(info),
+                        0x4 | 0x20 | (block ? 0 : 0x1) /* WEXITED | WNOWAIT [| WNOHANG] */);
+        while (okm::interrupted(r));
+        if (okm::failed(r)) return okm::translate(r);
+        okm::copy(reinterpret_cast<char*>(&si_code), reinterpret_cast<const char*>(info + 8), sizeof si_code);
+        okm::copy(reinterpret_cast<char*>(&si_status), reinterpret_cast<const char*>(info + 20), sizeof si_status);
+        if (si_code == 0) return kal_ok;                     // not yet
+        if (si_code <= 3 /* CLD_EXITED, _KILLED, _DUMPED */) break;
+        okm::sys(okm::nr_waitid, 1 /* P_PID */, pid, reinterpret_cast<okm_long>(info), 0x8 | 0x10 | 0x1 /* WSTOPPED | WCONTINUED | WNOHANG */);
+    }
     ended = true;
     if (si_code == 1 /* CLD_EXITED */) {
         if (status) *status = si_status & 0xff;
@@ -1001,7 +1013,7 @@ int kal_process_spawn(const kal_spawn* how,
     // Resolved before the duplication, because a failure after it would leave a
     // duplicate to be reaped and a caller with an error it cannot act upon. A
     // name travels in the environment, which cannot carry a zero byte.
-    constexpr kal_uintptr max_grants = 16;
+    constexpr kal_uintptr max_grants = 64;
     if (how->grant_count > max_grants) return kal_err_invalid;
     okm_long granted[max_grants];
     for (kal_uintptr i = 0; i < how->grant_count; ++i) {
@@ -1603,6 +1615,66 @@ int kal_process_job_limit(kal_job j, kal_uintptr kind, kal_u64 value) {
     return kal_ok;
 }
 
+// THE PROGRAMS OF A UNIT, LISTED AND PAUSED (0.25.3, openkal 0.27.4, clause 7.26). A unit is a process
+// group; this kernel has no set of programs that a background service does not leave, so
+// KAL_SPAWN_KEEP_UNIT is refused (`kal_process_spawn') and what left the group is not listed here.
+//
+// A group is stopped by one signal to all of it, which a program cannot decline. A
+// program being started as it arrives may miss it, so it is sent until the kernel's
+// record says that each is stopped.
+int kal_process_job_members(kal_job j, kal_u64* ids, kal_uintptr capacity, kal_uintptr* count) {
+    if (j.h == 0 || count == nullptr || (capacity != 0 && ids == nullptr)) return kal_err_invalid;
+    kal_uintptr n = 0;
+    each_of_group(static_cast<okm_long>(j.h), [&](int pid, const bsdinfo&) {
+        if (n < capacity) ids[n] = static_cast<kal_u64>(pid);
+        ++n;
+    });
+    *count = n;
+    return kal_ok;
+}
+int kal_process_job_pause(kal_job j) {
+    if (j.h == 0) return kal_err_invalid;
+    const okm_long unit = static_cast<okm_long>(j.h);
+    if (unit == okm::sys(nr_getpgid, 0)) return kal_err_invalid;
+    for (int round = 0;; ++round) {
+        const okm_long r = okm::sys(okm::nr_kill, -unit, 17 /* SIGSTOP */);
+        if (r == -okm::e_srch) return kal_ok;   // no program of it is left to run
+        // The kernel answers so for a group whose programs have all ended and are not collected.
+        bool runs = false, any = false;
+        each_of_group(unit, [&](int, const bsdinfo& b) { any = true; if (b.status != 4 /* SSTOP */) runs = true; });
+        if (!any) return kal_ok;
+        if (okm::failed(r)) return okm::translate(r);
+        if (!runs) return kal_ok;
+        // One held in the kernel, on a device that does not answer: it is stopped the
+        // moment it is let go, and the caller may ask again.
+        if (round > 5000) return kal_err_again;
+        kal_time_sleep(round < 20 ? 50000u : 2000000u);
+    }
+}
+int kal_process_job_resume(kal_job j) {
+    if (j.h == 0) return kal_err_invalid;
+    const okm_long unit = static_cast<okm_long>(j.h);
+    const okm_long r = okm::sys(okm::nr_kill, -unit, 19 /* SIGCONT */);
+    if (!okm::failed(r) || r == -okm::e_srch) return kal_ok;
+    bool any = false;
+    each_of_group(unit, [&](int, const bsdinfo&) { any = true; });
+    return any ? okm::translate(r) : kal_ok;
+}
+
+// THE NAME THE KERNEL KEEPS: the longer of the two it has, thirty-one bytes at most.
+kal_intptr kal_process_name(kal_process p, char* out, kal_uintptr cap) {
+    if (p.h == 0) return -kal_err_invalid;
+    bsdinfo b{};
+    if (has_ended(p) || !bsd(handle_kind(p) == kind_self ? okm::sys(okm::nr_getpid) : handle_pid(p), b)) return -kal_err_not_found;
+    const char* name = b.name[0] != 0 ? b.name : b.comm;
+    const okm_uptr room = b.name[0] != 0 ? sizeof b.name : sizeof b.comm;
+    okm_uptr n = 0;
+    while (n < room && name[n] != 0) ++n;
+    if (n == 0) return -kal_err_not_supported;
+    if (out != nullptr) okm::copy(out, name, n < cap ? n : cap);
+    return static_cast<kal_intptr>(n);
+}
+
 // Releasing the handle does not affect the program. A started program that has
 // ended is collected now, which `kal_process_wait' did not do (0.18); one still
 // running continues, and this environment collects it when the caller exits.
@@ -1640,7 +1712,7 @@ void okm_process_close(kal_process h) {
 // JOB_OBSERVE is claimed where a reference can be made (clause 7.18, 0.26):
 // where the boot session's name and this program's start can be read.
 kal_uintptr okm_process_props(void) { return (units_observable() ? KAL_PROCESS_PROP_JOB_OBSERVE : 0u) |
-    KAL_PROCESS_PROP_TERMINATE | KAL_PROCESS_PROP_STREAM_PASSING
+    KAL_PROCESS_PROP_TERMINATE | KAL_PROCESS_PROP_TERMINATE_ASKS | KAL_PROCESS_PROP_STREAM_PASSING
   | KAL_PROCESS_PROP_EXIT_STATUS
   | KAL_PROCESS_PROP_PIPE | KAL_PROCESS_PROP_GRANT_DIR
   | KAL_PROCESS_PROP_JOB | KAL_PROCESS_PROP_JOB_USAGE | KAL_PROCESS_PROP_JOB_LIMIT_SUPERVISED
@@ -1650,6 +1722,7 @@ kal_uintptr okm_process_props(void) { return (units_observable() ? KAL_PROCESS_P
   | KAL_PROCESS_PROP_CONFINE
   | KAL_PROCESS_PROP_NO_NETWORK   // 0.25.2 (openkal 0.27.2): the same sandbox's network rules
   | KAL_PROCESS_PROP_JOB_CPU      // 0.25.2 (openkal 0.27.2): the members' times, summed
+  | KAL_PROCESS_PROP_JOB_MEMBERS | KAL_PROCESS_PROP_JOB_PAUSE   // 0.25.3 (openkal 0.27.4)
 #if defined(__aarch64__)
   // AND IT AGREES WITH `kal_process_stop_requested', WHICH IS A REQUIREMENT
   // AND NOT A COURTESY: the header defines null there as the absence this
@@ -1709,6 +1782,9 @@ bool unit_parse(const char* p, kal_uintptr n, unit_identity& u) {
         && r.number(u.birth) && u.birth != 0
         && r.token(u.boot,sizeof u.boot) && r.at == n;
 }
+void unit_write(unit_reference::writer& w, const unit_identity& u) {
+    w.text("M2;"); w.number(u.group); w.next(); w.number(u.birth); w.next(); w.text(u.boot);
+}
 enum class origin { here, another_boot, unreadable };
 origin unit_origin_of(const unit_identity& u) {
     char boot[64]{}, space[64]{};
@@ -1735,12 +1811,23 @@ int kal_process_job_create(kal_job* out, char* reference, kal_uintptr capacity, 
     unit_identity u;
     u.group = static_cast<kal_u64>(okm::sys(okm::nr_getpid));
     if (!unit_origin(u.boot,u.space)||!unit_birth(0,u.birth)||!u.birth) return kal_err_not_supported;
-    unit_reference::writer w; w.text("M2;"); w.number(u.group); w.next(); w.number(u.birth); w.next();
-    w.text(u.boot);
+    unit_reference::writer w; unit_write(w,u);
     if (!w.valid) return kal_err_no_space;
     kal_job job{}; const int rc = kal_process_job_enter(&job);
     if (rc != kal_ok) return rc;
     *out = job; return unit_reference::copy(w,reference,capacity,used);
+}
+// THE REFERENCE OF A UNIT HELD FROM OUTSIDE (0.25.3, openkal 0.27.4) is the one its first program would
+// make: the group's number is that program's, whose start the kernel tells while it runs or is not
+// collected. A unit it has left, and been collected, is one whose reference cannot be made.
+int kal_process_job_reference(kal_job job, char* reference, kal_uintptr capacity, kal_uintptr* used) {
+    if (!reference || !used || job.h == 0) return kal_err_invalid;
+    unit_identity u;
+    u.group = job.h;
+    if (!unit_origin(u.boot,u.space) || !unit_birth(static_cast<okm_long>(job.h),u.birth)) return kal_err_not_supported;
+    unit_reference::writer w; unit_write(w,u);
+    if (!w.valid) return kal_err_not_supported;
+    return unit_reference::copy(w,reference,capacity,used);
 }
 int kal_process_job_open(const char* reference, kal_uintptr length, kal_job* out) {
     if (!out) return kal_err_invalid;

@@ -9,7 +9,15 @@
 //
 // written by one `sendmsg', its descriptors (`SCM_RIGHTS') attached to it. The
 // kernel delivers descriptors with the bytes they were sent with, so they are
-// received with the header. Nothing is kept in a table here (clause 7.1).
+// received with the header. Nothing is kept in a table here (clause 7.1). A
+// directory's kind carries above it the rights the handle was attenuated to
+// (openkal 0.27.4), and the receiver's handle has those: an earlier receiver
+// finds a kind it does not know.
+//
+// A MESSAGE MAY BE THERE IN PART, since the socket is a stream: where its peer
+// waits for room, or sends it through a queue that keeps its place (event.cpp).
+// One whose rest will not come, its sender ended or its send cancelled, is
+// kal_err_closed: the peer never sent it.
 //
 // A MESSAGE THAT DOES NOT FIT STAYS. Its header is read with MSG_PEEK and no
 // control buffer, which takes neither the bytes nor the descriptors; only a
@@ -20,7 +28,9 @@
 #include "sys.h"
 #include "handle.h"
 #include "internal.h"
+#include "rights.h"
 #include <openkal/conn.h>
+#include <openkal/types.h>
 
 namespace okm {
 int at_name(kal_dir base, const char* name, kal_uintptr len, bool listen, kal_uintptr& out);   // net.cpp
@@ -35,6 +45,7 @@ constexpr okm_long msg_peek = 0x2, msg_ctrunc = 0x20, msg_waitall = 0x40;
 
 constexpr kal_uintptr kMaxBytes = 65536;
 constexpr kal_uintptr kMaxHandles = 64;
+constexpr kal_u32 kKindMask = 0xffu, kRightsAt = 16;   // in the message's word for a handle
 
 struct kiovec { void* base; okm_uptr len; };
 struct kmsghdr {
@@ -109,14 +120,44 @@ kal_uintptr handle_of(kal_uintptr kind, int fd) {
     return kind == KAL_KIND_CONN && h != 0 ? h | okm::kMessageConn : h;
 }
 
+// The part of `whole' from its byte `from', at most `n' bytes of it, and how many vectors it takes.
+int part_of(const kiovec (&whole)[2], okm_uptr from, okm_uptr n, kiovec (&part)[2]) {
+    int parts = 0;
+    for (const kiovec& v : whole) {
+        if (from >= v.len) { from -= v.len; continue; }
+        const okm_uptr there = v.len - from, taken = there < n ? there : n;
+        if (taken > 0) part[parts++] = { static_cast<char*>(v.base) + from, taken };
+        n -= taken;
+        from = 0;
+    }
+    return parts;
+}
+
+// Of `n' bytes, those a socket with `room' takes without waiting, beside `control' bytes of descriptors.
+okm_uptr within(okm_uptr n, okm_uptr room, okm_uptr control) {
+    const okm_uptr most = room > control ? room - control : 1;
+    return n < most ? n : most;
+}
+
+// The handle a descriptor received with the word `word' becomes; 0 where there is no room
+// for it, and it is then still the caller's.
+kal_uintptr take(kal_u32 word, int fd) {
+    if ((word & kKindMask) != KAL_KIND_DIR || (word >> kRightsAt) == 0) return handle_of(word & kKindMask, fd);
+    int own = -1;
+    if (okm::rights::attenuate(fd, word >> kRightsAt, -1, &own) != kal_ok) return 0;
+    okm::sys(okm::nr_close, fd);
+    return handle_of(KAL_KIND_DIR, own);
+}
+
 // Each end is close-on-exec and sends no signal; and its buffers hold one message
 // of the limit, header and all, so a message the limit admits is taken by an
 // empty channel at once, as a packet socket elsewhere takes it: a local stream
 // socket here starts with a few kilobytes. A system that grants less keeps what
 // it grants; sending then waits for the reader, as it may.
+constexpr int kRoom = static_cast<int>(2 * (sizeof(kal_u32) * (2 + kMaxHandles) + kMaxBytes));
+
 bool prepare(int fd) {
-    const int one = 1;
-    const int room = static_cast<int>(2 * (sizeof(kal_u32) * (2 + kMaxHandles) + kMaxBytes));
+    const int one = 1, room = kRoom;
     if (okm::failed(okm::sys(okm::nr_fcntl, fd, okm::f_setfd, okm::fd_cloexec))
         || okm::failed(okm::sys(okm::nr_setsockopt, fd, okm::sol_socket, so_nosigpipe,
                                 reinterpret_cast<okm_long>(&one), sizeof one)))
@@ -145,8 +186,19 @@ int okm_channel_pair(kal_conn* a, kal_conn* b) {
     return kal_ok;
 }
 
+kal_uintptr okm_channel_size(kal_uintptr len, kal_uintptr count) { return (2 + count) * sizeof(kal_u32) + len; }
+
 int okm_channel_send(kal_conn c, const void* bytes, kal_uintptr len,
                      const kal_handle* handles, kal_uintptr count) {
+    kal_uintptr moved = 0;
+    int e;
+    do e = okm_channel_send_part(c, bytes, len, handles, count, ~kal_uintptr{0}, &moved);
+    while (e == kal_ok && moved < okm_channel_size(len, count));
+    return e;
+}
+
+int okm_channel_send_part(kal_conn c, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count,
+                          kal_uintptr room, kal_uintptr* moved) {
     const int fd = okm::unpack(c.h);
     if (fd < 0 || (len > 0 && bytes == nullptr) || (count > 0 && handles == nullptr)) return kal_err_invalid;
     if (len > kMaxBytes || count > kMaxHandles) return kal_err_invalid;
@@ -155,16 +207,21 @@ int okm_channel_send(kal_conn c, const void* bytes, kal_uintptr len,
     head[0] = static_cast<kal_u32>(len);
     head[1] = static_cast<kal_u32>(count);
     for (kal_uintptr i = 0; i < count; ++i) {
+        // A unit is carried where one can be kept (clause 7.26), which this kernel has no set for.
+        if (handles[i].kind == KAL_KIND_JOB && handles[i].h != 0) return kal_err_not_supported;
         carried[i] = descriptor_of(handles[i]);
         if (carried[i] < 0) return kal_err_invalid;
         head[2 + i] = static_cast<kal_u32>(handles[i].kind);
+        if (handles[i].kind != KAL_KIND_DIR) continue;
+        const okm_u32 rights = okm::rights::of(carried[i]);
+        // What is reached is recorded in a file of the sender's, which nothing carries.
+        if ((rights & okm::rights::recorded) != 0) return kal_err_not_supported;
+        head[2 + i] |= rights << kRightsAt;
     }
-    kiovec iov[2] = { { head, (2 + count) * sizeof(kal_u32) }, { const_cast<void*>(bytes), len } };
+    const kiovec whole[2] = { { head, (2 + count) * sizeof(kal_u32) }, { const_cast<void*>(bytes), len } };
     alignas(8) unsigned char control[cmsg_space(kMaxHandles * sizeof(int))];
     kmsghdr m{};
-    m.iov = iov;
-    m.iovlen = len > 0 ? 2 : 1;
-    if (count > 0) {
+    if (count > 0 && *moved == 0) {   // the descriptors go with the first part
         auto* h = reinterpret_cast<kcmsghdr*>(control);
         h->len = cmsg_len(static_cast<unsigned>(count * sizeof(int)));
         h->level = static_cast<int>(okm::sol_socket);
@@ -173,30 +230,37 @@ int okm_channel_send(kal_conn c, const void* bytes, kal_uintptr len,
         m.control = control;
         m.controllen = cmsg_space(static_cast<unsigned>(count * sizeof(int)));
     }
-    // One call for the whole message; a short write of a stream is finished
-    // without the descriptors, which went with its first part.
-    const okm_uptr total = iov[0].len + len;
-    okm_uptr done = 0;
-    while (done < total) {
-        okm_long r;
-        do {
-            r = okm::sys(nr_sendmsg, fd, reinterpret_cast<okm_long>(&m), 0);
-        } while (okm::interrupted(r));
-        if (okm::failed(r)) return okm::translate(r);
-        done += static_cast<okm_uptr>(r);
-        if (done >= total) break;
-        // What is left of the two parts.
-        m.control = nullptr;
-        m.controllen = 0;
-        okm_uptr skip = done;
-        int at = 0;
-        while (at < m.iovlen && skip >= iov[at].len) { skip -= iov[at].len; ++at; }
-        iov[at].base = static_cast<char*>(iov[at].base) + skip;
-        iov[at].len -= skip;
-        m.iov = iov + at;
-        m.iovlen -= at;
-    }
+    // One call for the whole message, or for what there is room for.
+    kiovec part[2];
+    m.iov = part;
+    m.iovlen = part_of(whole, *moved, within(okm_channel_size(len, count) - *moved, room, m.controllen), part);
+    okm_long r;
+    do {
+        r = okm::sys(nr_sendmsg, fd, reinterpret_cast<okm_long>(&m), 0);
+    } while (okm::interrupted(r));
+    if (okm::failed(r)) return okm::translate(r);
+    *moved += static_cast<kal_uintptr>(r);
     return kal_ok;
+}
+
+kal_uintptr okm_channel_next(kal_conn c, kal_uintptr there) {
+    kal_u32 sizes[2] = {};
+    if (there < sizeof sizes) return sizeof sizes;
+    const int fd = okm::unpack(c.h);
+    int held = 0;
+    unsigned n = sizeof held;
+    okm_long r = okm::sys(okm::nr_getsockopt, fd, okm::sol_socket, so_rcvbuf, reinterpret_cast<okm_long>(&held),
+                          reinterpret_cast<okm_long>(&n));
+    if (okm::failed(r) || held < kRoom) return 0;
+    kiovec iov[1] = { { sizes, sizeof sizes } };
+    kmsghdr peek{};
+    peek.iov = iov;
+    peek.iovlen = 1;
+    do {
+        r = okm::sys(nr_recvmsg, fd, reinterpret_cast<okm_long>(&peek), msg_peek);
+    } while (okm::interrupted(r));
+    if (r != sizeof sizes || sizes[0] > kMaxBytes || sizes[1] > kMaxHandles) return 0;
+    return okm_channel_size(sizes[0], sizes[1]);
 }
 
 int okm_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* len,
@@ -216,42 +280,61 @@ int okm_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* 
         r = okm::sys(nr_recvmsg, fd, reinterpret_cast<okm_long>(&peek), msg_peek | msg_waitall);
     } while (okm::interrupted(r));
     if (okm::failed(r)) return okm::translate(r);
-    if (r == 0) return kal_err_closed;
-    if (r != sizeof sizes || sizes[1] > kMaxHandles || sizes[0] > kMaxBytes) return kal_err_io;
+    if (r < static_cast<okm_long>(sizeof sizes)) return kal_err_closed;
+    if (sizes[1] > kMaxHandles || sizes[0] > kMaxBytes) return kal_err_io;
     const kal_uintptr body = sizes[0], n = sizes[1];
     *len = body;
     *count = n;
     if (body > room || n > slots) return kal_err_no_space;
 
+    // Its descriptors are with its first part, and the rest follows it.
     kal_u32 head[2 + kMaxHandles];
-    kiovec iov[2] = { { head, (2 + n) * sizeof(kal_u32) }, { bytes, body } };
-    alignas(8) unsigned char control[cmsg_space(kMaxHandles * sizeof(int))];
-    kmsghdr m{};
-    m.iov = iov;
-    m.iovlen = body > 0 ? 2 : 1;
-    m.control = n > 0 ? control : nullptr;
-    m.controllen = n > 0 ? cmsg_space(static_cast<unsigned>(n * sizeof(int))) : 0;
-    do {
-        r = okm::sys(nr_recvmsg, fd, reinterpret_cast<okm_long>(&m), msg_waitall);
-    } while (okm::interrupted(r));
-    if (okm::failed(r)) return okm::translate(r);
-    if (static_cast<okm_uptr>(r) != iov[0].len + body) return kal_err_io;
+    const kiovec whole[2] = { { head, (2 + n) * sizeof(kal_u32) }, { bytes, body } };
+    const okm_uptr total = okm_channel_size(body, n);
     int received[kMaxHandles];
     kal_uintptr got = 0;
-    if (n > 0 && m.controllen >= cmsg_len(0)) {
-        const auto* h = reinterpret_cast<const kcmsghdr*>(control);
-        if (h->level == okm::sol_socket && h->type == scm_rights) {
-            got = (h->len - cmsg_len(0)) / sizeof(int);
-            okm::copy(received, control + align4(sizeof(kcmsghdr)), got * sizeof(int));
+    bool cut = false;
+    for (okm_uptr have = 0; have < total;) {
+        alignas(8) unsigned char control[cmsg_space(kMaxHandles * sizeof(int))];
+        kiovec part[2];
+        kmsghdr m{};
+        m.iov = part;
+        m.iovlen = part_of(whole, have, total - have, part);
+        if (n > 0 && have == 0) {
+            m.control = control;
+            m.controllen = cmsg_space(static_cast<unsigned>(n * sizeof(int)));
         }
+        do {
+            r = okm::sys(nr_recvmsg, fd, reinterpret_cast<okm_long>(&m), msg_waitall);
+        } while (okm::interrupted(r));
+        if (okm::failed(r) || r == 0) {   // the rest will not come
+            for (kal_uintptr i = 0; i < got; ++i) okm::sys(okm::nr_close, received[i]);
+            return r == 0 ? kal_err_closed : okm::translate(r);
+        }
+        if (m.controllen >= cmsg_len(0)) {
+            const auto* h = reinterpret_cast<const kcmsghdr*>(control);
+            if (h->level == okm::sol_socket && h->type == scm_rights) {
+                got = (h->len - cmsg_len(0)) / sizeof(int);
+                okm::copy(received, control + align4(sizeof(kcmsghdr)), got * sizeof(int));
+            }
+        }
+        cut = cut || (m.flags & msg_ctrunc) != 0;
+        have += static_cast<okm_uptr>(r);
     }
-    if (got != n || (m.flags & msg_ctrunc) != 0) {
+    if (got != n || cut) {
         for (kal_uintptr i = 0; i < got; ++i) okm::sys(okm::nr_close, received[i]);
         return kal_err_io;
     }
+    for (kal_uintptr i = 0; i < n; ++i) okm::sys(okm::nr_fcntl, received[i], okm::f_setfd, okm::fd_cloexec);
     for (kal_uintptr i = 0; i < n; ++i) {
-        okm::sys(okm::nr_fcntl, received[i], okm::f_setfd, okm::fd_cloexec);
-        handles[i] = kal_handle{ kind_received(head[2 + i]), handle_of(head[2 + i], received[i]) };
+        const kal_uintptr h = take(head[2 + i], received[i]);
+        if (h != 0 || kind_received(head[2 + i] & kKindMask) == KAL_KIND_STREAM_OWNED) {
+            handles[i] = kal_handle{ kind_received(head[2 + i] & kKindMask), h };
+            continue;
+        }
+        for (kal_uintptr k = i; k < n; ++k) okm::sys(okm::nr_close, received[k]);
+        for (kal_uintptr k = 0; k < i; ++k) okm_release(handles[k]);
+        return kal_err_no_memory;
     }
     return kal_ok;
 }
@@ -313,15 +396,18 @@ int okm_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_
 // the send, all or none, so a send that carries any carries at least one byte. A connection is openkal's own
 // and travels only in a message.
 int okm_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count,
-                    kal_uintptr* sent) {
+                    kal_uintptr room, kal_uintptr* sent) {
     if (fd < 0 || sent == nullptr || (len > 0 && bytes == nullptr) || (count > 0 && handles == nullptr))
         return kal_err_invalid;
     if (count > kMaxHandles || (count > 0 && len == 0)) return kal_err_invalid;
     int carried[kMaxHandles];
     for (kal_uintptr i = 0; i < count; ++i) {
         if (handles[i].kind == KAL_KIND_CONN) return kal_err_invalid;
+        if (handles[i].kind == KAL_KIND_JOB) return kal_err_not_supported;
         carried[i] = descriptor_of(handles[i]);
         if (carried[i] < 0) return kal_err_invalid;
+        // The convention has no place for what a directory may not do.
+        if (handles[i].kind == KAL_KIND_DIR && okm::rights::of(carried[i]) != 0) return kal_err_not_supported;
     }
     kiovec iov[1] = { { const_cast<void*>(bytes), len } };
     alignas(8) unsigned char control[cmsg_space(kMaxHandles * sizeof(int))];
@@ -337,6 +423,7 @@ int okm_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle
         m.control = control;
         m.controllen = cmsg_space(static_cast<unsigned>(count * sizeof(int)));
     }
+    iov[0].len = within(len, room, m.controllen);
     okm_long r;
     do {
         r = okm::sys(nr_sendmsg, fd, reinterpret_cast<okm_long>(&m), 0);

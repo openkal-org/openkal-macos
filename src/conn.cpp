@@ -97,7 +97,7 @@ int kal_conn_send(kal_conn l, const kal_message* m, kal_uintptr* sent) {
     }
     const int fd = okm::unpack(l.h);
     if (fd < 0) return kal_err_invalid;
-    return okm_stream_send(fd, m->bytes, m->len, m->handles, m->count, sent);
+    return okm_stream_send(fd, m->bytes, m->len, m->handles, m->count, ~kal_uintptr{0}, sent);
 }
 
 int kal_conn_recv(kal_conn l, kal_message* m) {

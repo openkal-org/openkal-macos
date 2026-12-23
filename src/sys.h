@@ -171,9 +171,9 @@ enum : okm_long {
     nr_kill = 37, nr_dup = 41, nr_getegid = 43, nr_getgid = 47,
     nr_ioctl = 54, nr_execve = 59, nr_umask = 60, nr_pipe = 42,
     nr_munmap = 73, nr_mprotect = 74, nr_madvise = 75, nr_msync = 65,
-    nr_dup2 = 90, nr_fsync = 95, nr_gettimeofday = 116,
+    nr_dup2 = 90, nr_fsync = 95, nr_flock = 131, nr_clonefileat = 462, nr_gettimeofday = 116,
     nr_readv = 120, nr_writev = 121, nr_ftruncate = 201,
-    nr_utimes = 138, nr_futimes = 139,
+    nr_utimes = 138, nr_futimes = 139, nr_fsetattrlist = 229,
     nr_getentropy = 500,
     // This kernel has no call that reports the working directory --- the
     // measurement is in .github/workflows/numbers.yml, where SYS___getcwd is
@@ -307,7 +307,7 @@ enum : okm_long {
     // range with this rather than with a named `dup2', because naming the
     // number would close whatever a granted directory already occupies there.
     // 67 is this kernel's own value and is not the other kernel's 1030.
-    f_dupfd_cloexec = 67,
+    f_dupfd_cloexec = 67, f_fullfsync = 51,
 
     // The resource whose limit bounds a descriptor's number, and the bound this
     // system's own C library applies when that limit is unlimited.
@@ -364,7 +364,9 @@ inline int translate(okm_long r) {
         // (openkal 0.26, clause 7.6).
         case e_nospc: case e_fbig: case e_dquot: case e_2big: return 5;  // no space
         case e_acces: case e_perm: case e_rofs:          return 6;  // permission
-        case e_nosys: case e_opnotsupp: case e_notsup:   return 7;  // unsupported
+        // e_xdev: a name in another volume, which only a copy reaches.
+        case e_nosys: case e_opnotsupp: case e_notsup:
+        case e_xdev:                                     return 7;  // unsupported
         case e_pipe: case e_connreset:                   return 8;  // closed
         case e_noent: case e_child: case e_nodev:        return 9;  // not found
         case e_exist: case e_busy:                       return 10; // exists
@@ -438,6 +440,8 @@ enum : okm_u32 {
 };
 
 struct ktimeval { okm_i64 sec; int usec; int pad; };
+// Which attributes of a node a call reads or sets (getattrlistbulk, fsetattrlist).
+struct attrlist { unsigned short bitmapcount, reserved; okm_u32 common, vol, dir, file, fork; };
 
 // The record this kernel's directory enumeration produces.
 struct kdirent64 {

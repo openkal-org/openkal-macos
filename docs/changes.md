@@ -2,6 +2,34 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.25.3 adds (openkal 0.27.4)
+
+- **A unit is listed, paused and referred to from outside** (`src/process.cpp`, clause 7.26):
+  `kal_process_job_members`, `_pause`, `_resume`, `_reference`; `kal_process_name`. This kernel has no set of
+  programs that a background service does not leave, so `KAL_SPAWN_KEEP_UNIT` is refused.
+- **A directory whose changes are kept apart** (`src/apart.cpp`, clause 7.30) is a clone of it on APFS, held by one
+  holder at a time by a lock that travels with the handle.
+- **A flush reaches the device** (`src/stream.cpp`): `kal_stream_flush` uses `F_FULLFSYNC` where the volume takes
+  it, and APFS and HFS+ state `KAL_FS_PROP_DURABLE_FLUSH`. A flush takes as long as the device needs.
+- **When a file's entry last changed** (`kal_node_info::changed_ns`), in an enquiry and in a listing.
+- **A modification time is set to the nanosecond** (`src/fs.cpp`), and the access time is left alone; it was set to
+  the microsecond, and the access time written back.
+- A start may carry 64 grants instead of 16.
+- **A send through a queue** (`src/event.cpp`, clause 7.24): what the socket's filter reports room for at each
+  report, keeping its place.
+- `KAL_PROCESS_PROP_TERMINATE_ASKS` (clause 7.31) is claimed: the request is the signal it was.
+
+Views of a started program (clauses 7.27 to 7.29) are not offered by this kernel to a program without
+privilege; their properties are not claimed and a start that asks for one is refused.
+
+Corrected: a directory with fewer rights keeps them when it is sent in a message, and is refused beside the
+bytes of a stream; it arrived with all of them. A rename between two volumes is `kal_err_not_supported`; it was
+reported as a failure of the device. A receive submitted to a queue is performed once the whole message is there; a
+sender stopped in the middle of one held the context that waits for them all. A paused program is no longer taken for
+one that has ended: this kernel's `waitid` answers a stop although only the end was asked for (measured on macOS 15.8:
+`CLD_STOPPED`, 17 as the status), and a wait returned 17. `kal_env_image` names the file a program was started from
+where a link was named: this kernel's answer was taken for a refusal, and the link was told.
+
 ## What 0.25.2 adds (openkal 0.27.2)
 
 **A started program off the network, and a unit's processor time** (`src/process.cpp`, clause 7.25).

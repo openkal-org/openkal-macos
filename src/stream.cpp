@@ -44,7 +44,12 @@ kal_intptr kal_stream_read(kal_stream s, void* buf, kal_uintptr len) {
     }
 }
 
+// WHAT A FLUSH PROMISES (KAL_FS_PROP_DURABLE_FLUSH, openkal 0.27.4). `fsync' gives a file
+// to the device, which may keep it in a memory that a loss of power empties;
+// F_FULLFSYNC has the device write it. What does not take the second, a network
+// volume or a stream that is no file, is given the first.
 int kal_stream_flush(kal_stream s) {
+    if (!okm::failed(okm::sys(okm::nr_fcntl, static_cast<okm_long>(s.h), okm::f_fullfsync, 0))) return kal_ok;
     const okm_long r = okm::sys(okm::nr_fsync, static_cast<okm_long>(s.h));
     if (!okm::failed(r)) return kal_ok;
     // A stream that cannot be committed --- a terminal, a pipe --- has nothing

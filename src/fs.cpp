@@ -37,7 +37,7 @@ struct preopen { const char* name; kal_uintptr len; okm_uptr handle; };
 
 char g_cwd[1024];
 
-constexpr kal_uintptr kMaxGrants = 16;
+constexpr kal_uintptr kMaxGrants = 64;
 
 // THE DIRECTORIES A STARTER GRANTED, WHEN THE PROGRAM WAS STARTED WITH GRANTS.
 //
@@ -232,7 +232,10 @@ kal_uintptr volume_props(int fd) {
     if (named("apfs") || named("hfs"))
         return local | KAL_FS_PROP_LINKS | KAL_FS_PROP_MAKE_LINKS | KAL_FS_PROP_HARD_LINKS
              | KAL_FS_PROP_EXECUTABLE
-             | KAL_FS_PROP_RENAME_NO_REPLACE | KAL_FS_PROP_LOCAL_ENDPOINT;
+             | KAL_FS_PROP_RENAME_NO_REPLACE | KAL_FS_PROP_LOCAL_ENDPOINT
+             // From 0.27.4: what a flush promises (stream.cpp), and copies that share
+             // what does not change (apart.cpp), which the older format has not.
+             | KAL_FS_PROP_DURABLE_FLUSH | (sf.f_fstypename[0] == 'a' ? KAL_FS_PROP_APART : 0u);
 
     // The automounter's own namespace: links, and no mode of its own.
     if (named("autofs"))
@@ -315,6 +318,12 @@ void fill_info(const okm::kstat64& st, kal_u32 wanted, kal_node_info* out,
         && (volume_props_on(st.dev, volume_fd) & KAL_FS_PROP_EXECUTABLE) != 0) {
         v.present    |= KAL_INFO_EXECUTABLE;
         v.executable  = (okm::stat_mode(st) & 0111u) != 0 ? 1 : 0;
+    }
+
+    // When the kernel changed the node (openkal 0.27.4), for a caller that knows it.
+    if ((wanted & KAL_INFO_CHANGED) != 0 && self >= sizeof v) {
+        v.present   |= KAL_INFO_CHANGED;
+        v.changed_ns = static_cast<kal_u64>(st.ctime_sec) * 1000000000u + static_cast<kal_u64>(st.ctime_nsec);
     }
 
     const kal_u32 n = self < sizeof v ? self : (kal_u32)sizeof v;
@@ -661,33 +670,30 @@ int kal_fs_file_info(kal_file f, kal_u32 wanted, kal_node_info* out) {
     return kal_ok;
 }
 
+// The modification time and nothing beside it, to the nanosecond. Where a volume
+// takes no attributes this way the system's older call does it, which takes both
+// times and in microseconds: the access time is then written back as it was read,
+// and what is below a microsecond is lost, as the conformance suite allows (it
+// compares whole seconds).
+static okm_long set_modified(okm_long fd, kal_u64 modified_ns) {
+    constexpr okm_u32 cmn_modtime = 0x00000400;
+    const okm::attrlist only{ 5, 0, cmn_modtime, 0, 0, 0, 0 };
+    const okm_i64 at[2] = { static_cast<okm_i64>(modified_ns / 1000000000u), static_cast<okm_i64>(modified_ns % 1000000000u) };
+    okm_long r = okm::sys(okm::nr_fsetattrlist, fd, reinterpret_cast<okm_long>(&only), reinterpret_cast<okm_long>(at), sizeof at, 0);
+    if (!okm::failed(r)) return r;
+
+    okm::kstat64 st{};
+    r = okm::sys(okm::nr_fstat64, fd, reinterpret_cast<okm_long>(&st));
+    if (okm::failed(r)) return r;
+    const okm::ktimeval times[2] = { { st.atime_sec, static_cast<int>(st.atime_nsec / 1000), 0 },
+                                     { at[0], static_cast<int>(at[1] / 1000), 0 } };
+    return okm::sys(okm::nr_futimes, fd, reinterpret_cast<okm_long>(times));
+}
+
 int kal_fs_set_modified(kal_file f, kal_u64 modified_ns) {
     const int fd = okm::unpack(f.h);
     if (fd < 0) return kal_err_invalid;
-    // This kernel's call takes both times and takes them in microseconds, so
-    // two things are true of it that are not true of the interface: the access
-    // time cannot be left alone, and a nanosecond cannot be expressed.
-    //
-    // The access time is therefore read and written back, which is the nearest
-    // thing to leaving it alone that the call permits, and the value written is
-    // the one the file already had. The nanoseconds below a microsecond are
-    // lost, which is why the conformance suite compares whole seconds: an
-    // interface that required nanoseconds of every environment would be
-    // requiring a resolution three of the environments openkal is implemented
-    // on do not agree upon.
-    okm::kstat64 st{};
-    okm_long r = okm::sys(okm::nr_fstat64, fd, reinterpret_cast<okm_long>(&st));
-    if (okm::failed(r)) return okm::translate(r);
-
-    okm::ktimeval times[2];
-    times[0].sec  = st.atime_sec;
-    times[0].usec = static_cast<int>(st.atime_nsec / 1000);
-    times[0].pad  = 0;
-    times[1].sec  = static_cast<okm_i64>(modified_ns / 1000000000u);
-    times[1].usec = static_cast<int>((modified_ns % 1000000000u) / 1000u);
-    times[1].pad  = 0;
-
-    r = okm::sys(okm::nr_futimes, fd, reinterpret_cast<okm_long>(times));
+    const okm_long r = set_modified(fd, modified_ns);
     return okm::failed(r) ? okm::translate(r) : kal_ok;
 }
 
@@ -711,18 +717,7 @@ int kal_fs_set_modified_at(kal_dir base, const char* name, kal_uintptr len,
                                  okm::o_rdonly | okm::o_cloexec, 0);
     if (okm::failed(fd)) return okm::translate(fd);
 
-    okm::kstat64 st{};
-    okm_long r = okm::sys(okm::nr_fstat64, fd, reinterpret_cast<okm_long>(&st));
-    if (!okm::failed(r)) {
-        okm::ktimeval times[2];
-        times[0].sec  = st.atime_sec;
-        times[0].usec = static_cast<int>(st.atime_nsec / 1000);
-        times[0].pad  = 0;
-        times[1].sec  = static_cast<okm_i64>(modified_ns / 1000000000u);
-        times[1].usec = static_cast<int>((modified_ns % 1000000000u) / 1000u);
-        times[1].pad  = 0;
-        r = okm::sys(okm::nr_futimes, fd, reinterpret_cast<okm_long>(times));
-    }
+    const okm_long r = set_modified(fd, modified_ns);
     okm::sys(okm::nr_close, fd);
     if (okm::failed(r)) return okm::translate(r);
     wrote(b, name, len);
@@ -916,18 +911,18 @@ int kal_fs_list_begin(kal_dir d, kal_uintptr* iter) {
 
 namespace {
 // THE ATTRIBUTES A BATCH CARRIES: the name, the device and the kind, the time of
-// the last change, the file's number, and a file's length --- in the order of
+// the last change of its contents and of the node (0.27.4), the file's number, and a file's length --- in the order of
 // their positions, each four-byte aligned, after the entry's length and the set
 // of attributes the entry actually has.
-struct attrlist { unsigned short bitmapcount, reserved; okm_u32 common, vol, dir, file, fork; };
+using okm::attrlist;
 constexpr okm_u32 cmn_returned = 0x80000000u, cmn_name = 0x1u, cmn_devid = 0x2u, cmn_objtype = 0x8u,
-                  cmn_modtime = 0x400u, cmn_fileid = 0x2000000u, file_datalength = 0x200u;
+                  cmn_modtime = 0x400u, cmn_changed = 0x800u, cmn_fileid = 0x2000000u, file_datalength = 0x200u;
 
 // The next entry of a listing read in batches; false at the end.
 bool bulk_next(listing* s, const char*& name, okm_uptr& nlen, int& kind, kal_node_info& v) {
     for (;;) {
         if (s->left == 0) {
-            attrlist al{ 5, 0, cmn_returned | cmn_name | cmn_devid | cmn_objtype | cmn_modtime | cmn_fileid,
+            attrlist al{ 5, 0, cmn_returned | cmn_name | cmn_devid | cmn_objtype | cmn_modtime | cmn_changed | cmn_fileid,
                          0, 0, file_datalength, 0 };
             okm_long r;
             do r = okm::sys(okm::nr_getattrlistbulk, s->fd, reinterpret_cast<okm_long>(&al),
@@ -965,6 +960,11 @@ bool bulk_next(listing* s, const char*& name, okm_uptr& nlen, int& kind, kal_nod
             okm_i64 sec = 0, nsec = 0; okm::copy(&sec, p, 8); okm::copy(&nsec, p + 8, 8); p += 16;
             v.modified_ns = static_cast<kal_u64>(sec) * 1000000000ull + static_cast<kal_u64>(nsec);
             v.present |= KAL_INFO_MODIFIED;
+        }
+        if (returned[0] & cmn_changed) {
+            okm_i64 sec = 0, nsec = 0; okm::copy(&sec, p, 8); okm::copy(&nsec, p + 8, 8); p += 16;
+            v.changed_ns = static_cast<kal_u64>(sec) * 1000000000ull + static_cast<kal_u64>(nsec);
+            if (v.self_size >= sizeof v) v.present |= KAL_INFO_CHANGED;
         }
         if (returned[0] & cmn_fileid) {
             okm_u64 id = 0; okm::copy(&id, p, 8); p += 8;
@@ -1054,7 +1054,8 @@ kal_uintptr kal_fs_props(kal_dir d) {
     const int fd = okm::unpack(d.h);
     if (fd < 0) return 0;
     const okm_u32 rights = okm::rights::of(fd);
-    return volume_props(fd) | KAL_FS_PROP_RESOLVED_NAME | KAL_FS_PROP_ATTENUATE | KAL_FS_PROP_LIST_INFO
+    return (volume_props(fd) & ~((rights & okm::rights::read_only) ? KAL_FS_PROP_APART : kal_uintptr{0}))
+         | KAL_FS_PROP_RESOLVED_NAME | KAL_FS_PROP_ATTENUATE | KAL_FS_PROP_LIST_INFO
          | ((rights & okm::rights::read_only) ? KAL_FS_PROP_READ_ONLY : 0u)
          | ((rights & okm::rights::unchanging) ? KAL_FS_PROP_UNCHANGING : 0u);
 }
@@ -1111,7 +1112,6 @@ int kal_fs_hard_link(kal_dir from, const char* a, kal_uintptr alen,
     if ((okm::stat_mode(st) & okm::s_ifmt) == okm::s_ifdir) return kal_err_is_directory;
     const okm_long r = okm::sys(okm::nr_linkat, f, reinterpret_cast<okm_long>(ta.buf),
                                 t2, reinterpret_cast<okm_long>(tb.buf), 0);
-    if (r == -okm::e_xdev) return kal_err_not_supported;
     if (okm::failed(r)) return okm::translate(r);
     wrote(t2, b, blen);
     return kal_ok;
