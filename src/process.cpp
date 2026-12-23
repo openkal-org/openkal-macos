@@ -568,15 +568,9 @@ bool has_ended(kal_process h) {
         if (b.status == 5 /* SZOMB */) return true;
         return start_mark(b) != static_cast<okm_u32>((h.h >> 32) & 0xffffffu);
     }
-    alignas(8) unsigned char info[128] = {};
-    const okm_long r = okm::sys(okm::nr_waitid, 1 /* P_PID */, handle_pid(h),
-                                reinterpret_cast<okm_long>(info),
-                                0x4 | 0x1 | 0x20 /* WEXITED | WNOHANG | WNOWAIT */);
-    if (r == -10 /* ECHILD */) return true;
-    if (okm::failed(r)) return false;
-    int si_pid = 0;
-    okm::copy(reinterpret_cast<char*>(&si_pid), reinterpret_cast<const char*>(info + 8), sizeof si_pid);
-    return si_pid != 0;
+    bool ended = false;
+    const int e = okm::child_outcome(handle_pid(h), false, nullptr, nullptr, ended);
+    return ended || e == kal_err_not_found;   // collected already
 }
 
 // --- what a program and a unit use, and a limit on a unit (openkal 0.20) ----
@@ -814,19 +808,27 @@ namespace okm {
 // How a started program ended, read without collecting it; `block' waits for
 // it. Shared with openkal.timeout. This kernel's `siginfo_t' places the code at
 // 8, the identifier at 12 and the status at 20.
+//
+// A PROGRAM THAT WAS STOPPED IS ANSWERED AS WELL, asked for or not (measured on macOS 15.8 with
+// WEXITED alone: CLD_STOPPED, the signal as the status), and again at every call as long as the
+// report is left (WNOWAIT). It is not the end: the report is taken, which leaves a later one of
+// the end, and the end is asked for again.
 int child_outcome(okm_long pid, bool block, int* status, int* terminated, bool& ended) {
-    alignas(8) unsigned char info[128] = {};
-    okm_long r;
-    do r = okm::sys(okm::nr_waitid, 1 /* P_PID */, pid, reinterpret_cast<okm_long>(info),
-                    0x4 | 0x20 | (block ? 0 : 0x1) /* WEXITED | WNOWAIT [| WNOHANG] */);
-    while (okm::interrupted(r));
+    int si_code = 0, si_status = 0;
     ended = false;
-    if (okm::failed(r)) return okm::translate(r);
-    int si_code = 0, si_pid = 0, si_status = 0;
-    okm::copy(reinterpret_cast<char*>(&si_code), reinterpret_cast<const char*>(info + 8), sizeof si_code);
-    okm::copy(reinterpret_cast<char*>(&si_pid), reinterpret_cast<const char*>(info + 12), sizeof si_pid);
-    okm::copy(reinterpret_cast<char*>(&si_status), reinterpret_cast<const char*>(info + 20), sizeof si_status);
-    if (si_pid == 0 && si_code == 0) return kal_ok;          // not yet
+    for (;;) {
+        alignas(8) unsigned char info[128] = {};
+        okm_long r;
+        do r = okm::sys(okm::nr_waitid, 1 /* P_PID */, pid, reinterpret_cast<okm_long>(info),
+                        0x4 | 0x20 | (block ? 0 : 0x1) /* WEXITED | WNOWAIT [| WNOHANG] */);
+        while (okm::interrupted(r));
+        if (okm::failed(r)) return okm::translate(r);
+        okm::copy(reinterpret_cast<char*>(&si_code), reinterpret_cast<const char*>(info + 8), sizeof si_code);
+        okm::copy(reinterpret_cast<char*>(&si_status), reinterpret_cast<const char*>(info + 20), sizeof si_status);
+        if (si_code == 0) return kal_ok;                     // not yet
+        if (si_code <= 3 /* CLD_EXITED, _KILLED, _DUMPED */) break;
+        okm::sys(okm::nr_waitid, 1 /* P_PID */, pid, reinterpret_cast<okm_long>(info), 0x8 | 0x10 | 0x1 /* WSTOPPED | WCONTINUED | WNOHANG */);
+    }
     ended = true;
     if (si_code == 1 /* CLD_EXITED */) {
         if (status) *status = si_status & 0xff;

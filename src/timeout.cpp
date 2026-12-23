@@ -24,8 +24,6 @@
 // The granularity this interface reports is therefore a millisecond, which is
 // what the environment can distinguish rather than what would be convenient.
 
-namespace okm { int child_outcome(okm_long pid, bool block, int* status, int* terminated, bool& ended); }
-
 namespace {
 
 // A duration of zero denotes no bound, which is the convention kal_task_wait

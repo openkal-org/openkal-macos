@@ -25,7 +25,9 @@ privilege; their properties are not claimed and a start that asks for one is ref
 Corrected: a directory with fewer rights keeps them when it is sent in a message, and is refused beside the
 bytes of a stream; it arrived with all of them. A rename between two volumes is `kal_err_not_supported`; it was
 reported as a failure of the device. A receive submitted to a queue is performed once the whole message is there; a
-sender stopped in the middle of one held the context that waits for them all.
+sender stopped in the middle of one held the context that waits for them all. A paused program is no longer taken for
+one that has ended: this kernel's `waitid` answers a stop although only the end was asked for (measured on macOS 15.8:
+`CLD_STOPPED`, 17 as the status), and a wait returned 17.
 
 ## What 0.25.2 adds (openkal 0.27.2)
 

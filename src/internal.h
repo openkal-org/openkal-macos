@@ -17,6 +17,9 @@ inline constexpr okm_uptr kMessageConn = okm_uptr{1} << 31;
 inline bool message_conn(okm_uptr h) { return (h & kMessageConn) != 0; }
 inline okm_uptr conn_word(okm_uptr h) { return h & ~kMessageConn; }
 
+// process.cpp: how a started program ended, where it has (`ended').
+int child_outcome(okm_long pid, bool block, int* status, int* terminated, bool& ended);
+
 }  // namespace okm
 
 extern "C" {
