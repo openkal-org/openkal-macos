@@ -12,6 +12,8 @@ Newest first, as the README kept them before it was shortened; the README states
 - **A flush reaches the device** (`src/stream.cpp`): `kal_stream_flush` uses `F_FULLFSYNC` where the volume takes
   it, and APFS and HFS+ state `KAL_FS_PROP_DURABLE_FLUSH`. A flush takes as long as the device needs.
 - **When a file's entry last changed** (`kal_node_info::changed_ns`), in an enquiry and in a listing.
+- **A modification time is set to the nanosecond** (`src/fs.cpp`), and the access time is left alone; it was set to
+  the microsecond, and the access time written back.
 - A start may carry 64 grants instead of 16.
 - **A send through a queue** (`src/event.cpp`, clause 7.24): what the socket's filter reports room for at each
   report, keeping its place.

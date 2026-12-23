@@ -173,7 +173,7 @@ enum : okm_long {
     nr_munmap = 73, nr_mprotect = 74, nr_madvise = 75, nr_msync = 65,
     nr_dup2 = 90, nr_fsync = 95, nr_flock = 131, nr_clonefileat = 462, nr_gettimeofday = 116,
     nr_readv = 120, nr_writev = 121, nr_ftruncate = 201,
-    nr_utimes = 138, nr_futimes = 139,
+    nr_utimes = 138, nr_futimes = 139, nr_fsetattrlist = 229,
     nr_getentropy = 500,
     // This kernel has no call that reports the working directory --- the
     // measurement is in .github/workflows/numbers.yml, where SYS___getcwd is
@@ -440,6 +440,8 @@ enum : okm_u32 {
 };
 
 struct ktimeval { okm_i64 sec; int usec; int pad; };
+// Which attributes of a node a call reads or sets (getattrlistbulk, fsetattrlist).
+struct attrlist { unsigned short bitmapcount, reserved; okm_u32 common, vol, dir, file, fork; };
 
 // The record this kernel's directory enumeration produces.
 struct kdirent64 {

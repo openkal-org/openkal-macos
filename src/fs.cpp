@@ -670,33 +670,30 @@ int kal_fs_file_info(kal_file f, kal_u32 wanted, kal_node_info* out) {
     return kal_ok;
 }
 
+// The modification time and nothing beside it, to the nanosecond. Where a volume
+// takes no attributes this way the system's older call does it, which takes both
+// times and in microseconds: the access time is then written back as it was read,
+// and what is below a microsecond is lost, as the conformance suite allows (it
+// compares whole seconds).
+static okm_long set_modified(okm_long fd, kal_u64 modified_ns) {
+    constexpr okm_u32 cmn_modtime = 0x00000400;
+    const okm::attrlist only{ 5, 0, cmn_modtime, 0, 0, 0, 0 };
+    const okm_i64 at[2] = { static_cast<okm_i64>(modified_ns / 1000000000u), static_cast<okm_i64>(modified_ns % 1000000000u) };
+    okm_long r = okm::sys(okm::nr_fsetattrlist, fd, reinterpret_cast<okm_long>(&only), reinterpret_cast<okm_long>(at), sizeof at, 0);
+    if (!okm::failed(r)) return r;
+
+    okm::kstat64 st{};
+    r = okm::sys(okm::nr_fstat64, fd, reinterpret_cast<okm_long>(&st));
+    if (okm::failed(r)) return r;
+    const okm::ktimeval times[2] = { { st.atime_sec, static_cast<int>(st.atime_nsec / 1000), 0 },
+                                     { at[0], static_cast<int>(at[1] / 1000), 0 } };
+    return okm::sys(okm::nr_futimes, fd, reinterpret_cast<okm_long>(times));
+}
+
 int kal_fs_set_modified(kal_file f, kal_u64 modified_ns) {
     const int fd = okm::unpack(f.h);
     if (fd < 0) return kal_err_invalid;
-    // This kernel's call takes both times and takes them in microseconds, so
-    // two things are true of it that are not true of the interface: the access
-    // time cannot be left alone, and a nanosecond cannot be expressed.
-    //
-    // The access time is therefore read and written back, which is the nearest
-    // thing to leaving it alone that the call permits, and the value written is
-    // the one the file already had. The nanoseconds below a microsecond are
-    // lost, which is why the conformance suite compares whole seconds: an
-    // interface that required nanoseconds of every environment would be
-    // requiring a resolution three of the environments openkal is implemented
-    // on do not agree upon.
-    okm::kstat64 st{};
-    okm_long r = okm::sys(okm::nr_fstat64, fd, reinterpret_cast<okm_long>(&st));
-    if (okm::failed(r)) return okm::translate(r);
-
-    okm::ktimeval times[2];
-    times[0].sec  = st.atime_sec;
-    times[0].usec = static_cast<int>(st.atime_nsec / 1000);
-    times[0].pad  = 0;
-    times[1].sec  = static_cast<okm_i64>(modified_ns / 1000000000u);
-    times[1].usec = static_cast<int>((modified_ns % 1000000000u) / 1000u);
-    times[1].pad  = 0;
-
-    r = okm::sys(okm::nr_futimes, fd, reinterpret_cast<okm_long>(times));
+    const okm_long r = set_modified(fd, modified_ns);
     return okm::failed(r) ? okm::translate(r) : kal_ok;
 }
 
@@ -720,18 +717,7 @@ int kal_fs_set_modified_at(kal_dir base, const char* name, kal_uintptr len,
                                  okm::o_rdonly | okm::o_cloexec, 0);
     if (okm::failed(fd)) return okm::translate(fd);
 
-    okm::kstat64 st{};
-    okm_long r = okm::sys(okm::nr_fstat64, fd, reinterpret_cast<okm_long>(&st));
-    if (!okm::failed(r)) {
-        okm::ktimeval times[2];
-        times[0].sec  = st.atime_sec;
-        times[0].usec = static_cast<int>(st.atime_nsec / 1000);
-        times[0].pad  = 0;
-        times[1].sec  = static_cast<okm_i64>(modified_ns / 1000000000u);
-        times[1].usec = static_cast<int>((modified_ns % 1000000000u) / 1000u);
-        times[1].pad  = 0;
-        r = okm::sys(okm::nr_futimes, fd, reinterpret_cast<okm_long>(times));
-    }
+    const okm_long r = set_modified(fd, modified_ns);
     okm::sys(okm::nr_close, fd);
     if (okm::failed(r)) return okm::translate(r);
     wrote(b, name, len);
@@ -928,7 +914,7 @@ namespace {
 // the last change of its contents and of the node (0.27.4), the file's number, and a file's length --- in the order of
 // their positions, each four-byte aligned, after the entry's length and the set
 // of attributes the entry actually has.
-struct attrlist { unsigned short bitmapcount, reserved; okm_u32 common, vol, dir, file, fork; };
+using okm::attrlist;
 constexpr okm_u32 cmn_returned = 0x80000000u, cmn_name = 0x1u, cmn_devid = 0x2u, cmn_objtype = 0x8u,
                   cmn_modtime = 0x400u, cmn_changed = 0x800u, cmn_fileid = 0x2000000u, file_datalength = 0x200u;
 
