@@ -364,7 +364,9 @@ inline int translate(okm_long r) {
         // (openkal 0.26, clause 7.6).
         case e_nospc: case e_fbig: case e_dquot: case e_2big: return 5;  // no space
         case e_acces: case e_perm: case e_rofs:          return 6;  // permission
-        case e_nosys: case e_opnotsupp: case e_notsup:   return 7;  // unsupported
+        // e_xdev: a name in another volume, which only a copy reaches.
+        case e_nosys: case e_opnotsupp: case e_notsup:
+        case e_xdev:                                     return 7;  // unsupported
         case e_pipe: case e_connreset:                   return 8;  // closed
         case e_noent: case e_child: case e_nodev:        return 9;  // not found
         case e_exist: case e_busy:                       return 10; // exists

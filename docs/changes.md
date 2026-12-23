@@ -18,7 +18,8 @@ Views of a started program (clauses 7.27 to 7.29) are not offered by this kernel
 privilege; their properties are not claimed and a start that asks for one is refused.
 
 Corrected: a directory with fewer rights keeps them when it is sent in a message, and is refused beside the
-bytes of a stream; it arrived with all of them.
+bytes of a stream; it arrived with all of them. A rename between two volumes is `kal_err_not_supported`; it was
+reported as a failure of the device.
 
 ## What 0.25.2 adds (openkal 0.27.2)
 

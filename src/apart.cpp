@@ -50,9 +50,8 @@ extern "C" int kal_fs_dir_apart(kal_dir base, kal_dir kept, kal_dir* out) {
         if (okm::failed(r)) { okm::sys(okm::nr_close, fd); fd = r; }
     }
     okm::sys(okm::nr_close, making);
-    // Two volumes, or a format that shares nothing: neither can be done here.
-    if (fd == -okm::e_xdev || fd == -okm::e_notsup || fd == -okm::e_opnotsupp) return kal_err_not_supported;
-    if (fd == -okm::e_again) return kal_err_again;   // EWOULDBLOCK
+    // Two volumes, or a format that shares nothing, is `not supported'; another
+    // holder (EWOULDBLOCK) is `again'.
     if (okm::failed(fd)) return okm::translate(fd);
     if (fd >= okm::kMaxDescriptor) { okm::sys(okm::nr_close, fd); return kal_err_no_memory; }
     *out = kal_dir{ okm::pack(static_cast<int>(fd)) };
