@@ -7,7 +7,8 @@
 //
 //     <length: u32> <count: u32> <kind: u32> x count <the caller's bytes>
 //
-// written by one `sendmsg', its descriptors (`SCM_RIGHTS') attached to it. The
+// written by one `sendmsg'. A directory's kind carries above it the rights the handle was attenuated to (openkal
+// 0.27.4), and the receiver's handle has those: an earlier receiver finds a kind it does not know. Its descriptors (`SCM_RIGHTS') attached to it. The
 // kernel delivers descriptors with the bytes they were sent with, so they are
 // received with the header. Nothing is kept in a table here (clause 7.1).
 //
@@ -20,7 +21,9 @@
 #include "sys.h"
 #include "handle.h"
 #include "internal.h"
+#include "rights.h"
 #include <openkal/conn.h>
+#include <openkal/types.h>
 
 namespace okm {
 int at_name(kal_dir base, const char* name, kal_uintptr len, bool listen, kal_uintptr& out);   // net.cpp
@@ -35,6 +38,7 @@ constexpr okm_long msg_peek = 0x2, msg_ctrunc = 0x20, msg_waitall = 0x40;
 
 constexpr kal_uintptr kMaxBytes = 65536;
 constexpr kal_uintptr kMaxHandles = 64;
+constexpr kal_u32 kKindMask = 0xffu, kRightsAt = 16;   // in the message's word for a handle
 
 struct kiovec { void* base; okm_uptr len; };
 struct kmsghdr {
@@ -109,6 +113,16 @@ kal_uintptr handle_of(kal_uintptr kind, int fd) {
     return kind == KAL_KIND_CONN && h != 0 ? h | okm::kMessageConn : h;
 }
 
+// The handle a descriptor received with the word `word' becomes; 0 where there is no room
+// for it, and it is then still the caller's.
+kal_uintptr take(kal_u32 word, int fd) {
+    if ((word & kKindMask) != KAL_KIND_DIR || (word >> kRightsAt) == 0) return handle_of(word & kKindMask, fd);
+    int own = -1;
+    if (okm::rights::attenuate(fd, word >> kRightsAt, -1, &own) != kal_ok) return 0;
+    okm::sys(okm::nr_close, fd);
+    return handle_of(KAL_KIND_DIR, own);
+}
+
 // Each end is close-on-exec and sends no signal; and its buffers hold one message
 // of the limit, header and all, so a message the limit admits is taken by an
 // empty channel at once, as a packet socket elsewhere takes it: a local stream
@@ -155,9 +169,16 @@ int okm_channel_send(kal_conn c, const void* bytes, kal_uintptr len,
     head[0] = static_cast<kal_u32>(len);
     head[1] = static_cast<kal_u32>(count);
     for (kal_uintptr i = 0; i < count; ++i) {
+        // A unit is carried where one can be kept (clause 7.26), which this kernel has no set for.
+        if (handles[i].kind == KAL_KIND_JOB && handles[i].h != 0) return kal_err_not_supported;
         carried[i] = descriptor_of(handles[i]);
         if (carried[i] < 0) return kal_err_invalid;
         head[2 + i] = static_cast<kal_u32>(handles[i].kind);
+        if (handles[i].kind != KAL_KIND_DIR) continue;
+        const okm_u32 rights = okm::rights::of(carried[i]);
+        // What is reached is recorded in a file of the sender's, which nothing carries.
+        if ((rights & okm::rights::recorded) != 0) return kal_err_not_supported;
+        head[2 + i] |= rights << kRightsAt;
     }
     kiovec iov[2] = { { head, (2 + count) * sizeof(kal_u32) }, { const_cast<void*>(bytes), len } };
     alignas(8) unsigned char control[cmsg_space(kMaxHandles * sizeof(int))];
@@ -249,9 +270,16 @@ int okm_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* 
         for (kal_uintptr i = 0; i < got; ++i) okm::sys(okm::nr_close, received[i]);
         return kal_err_io;
     }
+    for (kal_uintptr i = 0; i < n; ++i) okm::sys(okm::nr_fcntl, received[i], okm::f_setfd, okm::fd_cloexec);
     for (kal_uintptr i = 0; i < n; ++i) {
-        okm::sys(okm::nr_fcntl, received[i], okm::f_setfd, okm::fd_cloexec);
-        handles[i] = kal_handle{ kind_received(head[2 + i]), handle_of(head[2 + i], received[i]) };
+        const kal_uintptr h = take(head[2 + i], received[i]);
+        if (h != 0 || kind_received(head[2 + i] & kKindMask) == KAL_KIND_STREAM_OWNED) {
+            handles[i] = kal_handle{ kind_received(head[2 + i] & kKindMask), h };
+            continue;
+        }
+        for (kal_uintptr k = i; k < n; ++k) okm::sys(okm::nr_close, received[k]);
+        for (kal_uintptr k = 0; k < i; ++k) kal_close(handles[k]);
+        return kal_err_no_memory;
     }
     return kal_ok;
 }
@@ -320,8 +348,11 @@ int okm_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle
     int carried[kMaxHandles];
     for (kal_uintptr i = 0; i < count; ++i) {
         if (handles[i].kind == KAL_KIND_CONN) return kal_err_invalid;
+        if (handles[i].kind == KAL_KIND_JOB) return kal_err_not_supported;
         carried[i] = descriptor_of(handles[i]);
         if (carried[i] < 0) return kal_err_invalid;
+        // The convention has no place for what a directory may not do.
+        if (handles[i].kind == KAL_KIND_DIR && okm::rights::of(carried[i]) != 0) return kal_err_not_supported;
     }
     kiovec iov[1] = { { const_cast<void*>(bytes), len } };
     alignas(8) unsigned char control[cmsg_space(kMaxHandles * sizeof(int))];

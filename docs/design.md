@@ -33,6 +33,21 @@ A start whose rules cannot be held reports `kal_err_no_memory`; overflowing the
 bound, which the bound excludes, reports `kal_err_no_space`. The dependency on
 OpenKal is the compatible range `^0.24.0`.
 
+## A unit held from outside, and a directory kept apart
+
+| openkal 0.27.4 | On this system |
+|---|---|
+| list a unit | the kernel lists a process group's members (`proc_info`) |
+| pause, resume | `SIGSTOP` to the group until the kernel's record says that each is stopped; `SIGCONT` |
+| a unit that keeps its programs | not offered: a background service leaves its group by `setsid`, and there is no other set |
+| a directory kept apart | a clone (`clonefileat`) in the directory of changes, on APFS |
+| names, a network and formats of a program's own | not offered to a program without privilege |
+
+A clone takes the time of its entries and not of its contents. The directory it was made of and the clone are
+two, so a change made to the first by another program meanwhile is not seen through the second; clause 7.30
+asks that there be none. The lock that keeps a second holder away is of the open directory, so it is held by
+each program the handle was granted or sent to.
+
 ## Interfaces provided
 
 Every interface of `SURFACE.txt` except `openkal.prof` and `openkal.debug`, which are a

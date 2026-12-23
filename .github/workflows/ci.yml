@@ -191,7 +191,7 @@ jobs:
         env:
           OPENKAL_CONFORMANCE_SECRET: '1'
         run: |
-          bash .spec/tools/run-conformance.sh openkal-macos . full,optional,secret,foreground,event
+          bash .spec/tools/run-conformance.sh openkal-macos . full,optional,secret,foreground,event,unit,apart
 
       # CLONING THE SPECIFICATION IS NOT THE SAME AS BUILDING AGAINST IT.
       #
@@ -560,10 +560,18 @@ jobs:
             sleep 60
           done
           mcpp self config --mirror GLOBAL
-      # A PATCH OF OPENKAL NEWER THAN THE GROUP NAMES (0.25.2 asks for ^0.27.2; 0.33.0 names
-      # 0.27.1) is the project's choice over the group's (mcpp's `override', which only the root
-      # may state), as 0.24.3 was built: a patch adds only what an implementation may decline, so
-      # the group's C library builds against it unchanged.
+      # THE SPECIFICATION OF THIS BRANCH'S NAME WHERE IT HAS ONE, as the suite is run: a patch
+      # of it is examined here before it is released. It is the project's choice over the
+      # group's (mcpp's `override', which only the root may state); a patch adds only what an
+      # implementation may decline, so the group's C library builds against it unchanged.
+      - name: The specification
+        run: |
+          git clone --quiet https://github.com/openkal-org/openkal.git openkal
+          branch='${{ github.head_ref || github.ref_name }}'
+          if git -C openkal rev-parse --verify --quiet "origin/$branch" > /dev/null; then
+            git -C openkal checkout --quiet "origin/$branch"
+          fi
+          git -C openkal log -1 --format='the specification is at %h %s'
       # THE OPENKAL 0.27 FAMILY BEFORE ITS PLATFORM GROUP (0.25.0): the row's platform is
       # openkal-platform's branch, which names the family by its branches (the C library, the C++
       # run-time, the build program's mcpp.plugins over mcpplibs.os 0.4.14) until 0.33.0 is released.
@@ -579,7 +587,7 @@ jobs:
           kind = "bin"
           main = "src/main.c"
           [dependencies]
-          mcpplibs.openkal = { version = "0.27.2", override = true }
+          mcpplibs.openkal = { path = "../openkal", override = true }
           [target.x86_64-macos-musl]
           platform = "openkal-platform@0.33.0"
           [target.x86_64-macos-musl.layers]

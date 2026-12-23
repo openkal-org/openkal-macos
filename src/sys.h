@@ -171,7 +171,7 @@ enum : okm_long {
     nr_kill = 37, nr_dup = 41, nr_getegid = 43, nr_getgid = 47,
     nr_ioctl = 54, nr_execve = 59, nr_umask = 60, nr_pipe = 42,
     nr_munmap = 73, nr_mprotect = 74, nr_madvise = 75, nr_msync = 65,
-    nr_dup2 = 90, nr_fsync = 95, nr_gettimeofday = 116,
+    nr_dup2 = 90, nr_fsync = 95, nr_flock = 131, nr_clonefileat = 462, nr_gettimeofday = 116,
     nr_readv = 120, nr_writev = 121, nr_ftruncate = 201,
     nr_utimes = 138, nr_futimes = 139,
     nr_getentropy = 500,
@@ -307,7 +307,7 @@ enum : okm_long {
     // range with this rather than with a named `dup2', because naming the
     // number would close whatever a granted directory already occupies there.
     // 67 is this kernel's own value and is not the other kernel's 1030.
-    f_dupfd_cloexec = 67,
+    f_dupfd_cloexec = 67, f_fullfsync = 51,
 
     // The resource whose limit bounds a descriptor's number, and the bound this
     // system's own C library applies when that limit is unlimited.

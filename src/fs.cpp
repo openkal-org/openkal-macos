@@ -37,7 +37,7 @@ struct preopen { const char* name; kal_uintptr len; okm_uptr handle; };
 
 char g_cwd[1024];
 
-constexpr kal_uintptr kMaxGrants = 16;
+constexpr kal_uintptr kMaxGrants = 64;
 
 // THE DIRECTORIES A STARTER GRANTED, WHEN THE PROGRAM WAS STARTED WITH GRANTS.
 //
@@ -232,7 +232,10 @@ kal_uintptr volume_props(int fd) {
     if (named("apfs") || named("hfs"))
         return local | KAL_FS_PROP_LINKS | KAL_FS_PROP_MAKE_LINKS | KAL_FS_PROP_HARD_LINKS
              | KAL_FS_PROP_EXECUTABLE
-             | KAL_FS_PROP_RENAME_NO_REPLACE | KAL_FS_PROP_LOCAL_ENDPOINT;
+             | KAL_FS_PROP_RENAME_NO_REPLACE | KAL_FS_PROP_LOCAL_ENDPOINT
+             // From 0.27.4: what a flush promises (stream.cpp), and copies that share
+             // what does not change (apart.cpp), which the older format has not.
+             | KAL_FS_PROP_DURABLE_FLUSH | (sf.f_fstypename[0] == 'a' ? KAL_FS_PROP_APART : 0u);
 
     // The automounter's own namespace: links, and no mode of its own.
     if (named("autofs"))
@@ -315,6 +318,12 @@ void fill_info(const okm::kstat64& st, kal_u32 wanted, kal_node_info* out,
         && (volume_props_on(st.dev, volume_fd) & KAL_FS_PROP_EXECUTABLE) != 0) {
         v.present    |= KAL_INFO_EXECUTABLE;
         v.executable  = (okm::stat_mode(st) & 0111u) != 0 ? 1 : 0;
+    }
+
+    // When the kernel changed the node (openkal 0.27.4), for a caller that knows it.
+    if ((wanted & KAL_INFO_CHANGED) != 0 && self >= sizeof v) {
+        v.present   |= KAL_INFO_CHANGED;
+        v.changed_ns = static_cast<kal_u64>(st.ctime_sec) * 1000000000u + static_cast<kal_u64>(st.ctime_nsec);
     }
 
     const kal_u32 n = self < sizeof v ? self : (kal_u32)sizeof v;
@@ -916,18 +925,18 @@ int kal_fs_list_begin(kal_dir d, kal_uintptr* iter) {
 
 namespace {
 // THE ATTRIBUTES A BATCH CARRIES: the name, the device and the kind, the time of
-// the last change, the file's number, and a file's length --- in the order of
+// the last change of its contents and of the node (0.27.4), the file's number, and a file's length --- in the order of
 // their positions, each four-byte aligned, after the entry's length and the set
 // of attributes the entry actually has.
 struct attrlist { unsigned short bitmapcount, reserved; okm_u32 common, vol, dir, file, fork; };
 constexpr okm_u32 cmn_returned = 0x80000000u, cmn_name = 0x1u, cmn_devid = 0x2u, cmn_objtype = 0x8u,
-                  cmn_modtime = 0x400u, cmn_fileid = 0x2000000u, file_datalength = 0x200u;
+                  cmn_modtime = 0x400u, cmn_changed = 0x800u, cmn_fileid = 0x2000000u, file_datalength = 0x200u;
 
 // The next entry of a listing read in batches; false at the end.
 bool bulk_next(listing* s, const char*& name, okm_uptr& nlen, int& kind, kal_node_info& v) {
     for (;;) {
         if (s->left == 0) {
-            attrlist al{ 5, 0, cmn_returned | cmn_name | cmn_devid | cmn_objtype | cmn_modtime | cmn_fileid,
+            attrlist al{ 5, 0, cmn_returned | cmn_name | cmn_devid | cmn_objtype | cmn_modtime | cmn_changed | cmn_fileid,
                          0, 0, file_datalength, 0 };
             okm_long r;
             do r = okm::sys(okm::nr_getattrlistbulk, s->fd, reinterpret_cast<okm_long>(&al),
@@ -965,6 +974,11 @@ bool bulk_next(listing* s, const char*& name, okm_uptr& nlen, int& kind, kal_nod
             okm_i64 sec = 0, nsec = 0; okm::copy(&sec, p, 8); okm::copy(&nsec, p + 8, 8); p += 16;
             v.modified_ns = static_cast<kal_u64>(sec) * 1000000000ull + static_cast<kal_u64>(nsec);
             v.present |= KAL_INFO_MODIFIED;
+        }
+        if (returned[0] & cmn_changed) {
+            okm_i64 sec = 0, nsec = 0; okm::copy(&sec, p, 8); okm::copy(&nsec, p + 8, 8); p += 16;
+            v.changed_ns = static_cast<kal_u64>(sec) * 1000000000ull + static_cast<kal_u64>(nsec);
+            if (v.self_size >= sizeof v) v.present |= KAL_INFO_CHANGED;
         }
         if (returned[0] & cmn_fileid) {
             okm_u64 id = 0; okm::copy(&id, p, 8); p += 8;
@@ -1054,7 +1068,8 @@ kal_uintptr kal_fs_props(kal_dir d) {
     const int fd = okm::unpack(d.h);
     if (fd < 0) return 0;
     const okm_u32 rights = okm::rights::of(fd);
-    return volume_props(fd) | KAL_FS_PROP_RESOLVED_NAME | KAL_FS_PROP_ATTENUATE | KAL_FS_PROP_LIST_INFO
+    return (volume_props(fd) & ~((rights & okm::rights::read_only) ? KAL_FS_PROP_APART : kal_uintptr{0}))
+         | KAL_FS_PROP_RESOLVED_NAME | KAL_FS_PROP_ATTENUATE | KAL_FS_PROP_LIST_INFO
          | ((rights & okm::rights::read_only) ? KAL_FS_PROP_READ_ONLY : 0u)
          | ((rights & okm::rights::unchanging) ? KAL_FS_PROP_UNCHANGING : 0u);
 }
