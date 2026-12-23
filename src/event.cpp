@@ -11,7 +11,10 @@
 // WHAT IS PERFORMED NEVER BLOCKS. A read after readiness returns what is there. A write moves at
 // most the room the filter reported (its `data') at each report and keeps its place, so it
 // completes once with the whole buffer or with the condition that stopped it, as kal_stream_write
-// does (clauses 7.4, 7.24). A regular file's filter reports only what lies before its end, so a read at
+// does (clauses 7.4, 7.24); so does a message's send, and one cancelled after a part of it had left
+// ends the connection's sending, so that its peer finds the end and not the next message's bytes. A
+// message received in part is not waited for: the filter is asked for the whole of it (NOTE_LOWAT),
+// since its sender may be held for as long as its owner likes. A regular file's filter reports only what lies before its end, so a read at
 // the end would never be reported: a regular file's operation is performed at submission, which a
 // disk transfer is in every environment.
 //
@@ -41,8 +44,8 @@ constexpr unsigned kMagic = 0x6b65766eu;   // "kevn"
 // This kernel's queue: its calls and `struct kevent' as a 64-bit program sees it.
 constexpr okm_long nr_kqueue = 362, nr_kevent = 363;
 constexpr short filt_read = -1, filt_write = -2, filt_proc = -5, filt_user = -10;
-constexpr unsigned short ev_add = 0x0001, ev_delete = 0x0002, ev_clear = 0x0020, ev_error = 0x4000;
-constexpr okm_u32 note_trigger = 0x01000000u, note_exit = 0x80000000u;
+constexpr unsigned short ev_add = 0x0001, ev_delete = 0x0002, ev_clear = 0x0020, ev_error = 0x4000, ev_eof = 0x8000;
+constexpr okm_u32 note_trigger = 0x01000000u, note_exit = 0x80000000u, note_lowat = 0x00000001u;
 
 struct kevent_t {
     okm_uptr       ident;
@@ -56,7 +59,7 @@ static_assert(sizeof(kevent_t) == 32, "struct kevent");
 
 struct ktimespec { okm_long sec, nsec; };
 
-enum class op_kind : unsigned { read, write, recv, accept, exit };
+enum class op_kind : unsigned { read, write, recv, send, accept, exit };
 
 struct op {
     bool          used = false;
@@ -66,7 +69,7 @@ struct op {
     kal_uintptr   word = 0;       // the handle as the caller gave it
     void*         buf = nullptr;
     kal_uintptr   len = 0;
-    kal_uintptr   moved = 0;      // a write's progress: what earlier reports moved
+    kal_uintptr   moved = 0;      // a write's or a send's progress: what earlier reports moved
     kal_message*  msg = nullptr;
 };
 
@@ -113,11 +116,11 @@ bool grow(T*& a, kal_uintptr& cap, kal_uintptr want) {
 }
 
 short filter_of(op_kind k) {
-    return k == op_kind::write ? filt_write : k == op_kind::exit ? filt_proc : filt_read;
+    return k == op_kind::write || k == op_kind::send ? filt_write : k == op_kind::exit ? filt_proc : filt_read;
 }
 
-okm_long change(int kq, okm_uptr ident, short filter, unsigned short flags, okm_u32 fflags = 0) {
-    kevent_t c{ ident, filter, flags, fflags, 0, nullptr };
+okm_long change(int kq, okm_uptr ident, short filter, unsigned short flags, okm_u32 fflags = 0, okm_long data = 0) {
+    kevent_t c{ ident, filter, flags, fflags, data, nullptr };
     return okm::sys(nr_kevent, kq, reinterpret_cast<okm_long>(&c), 1, 0, 0, 0);
 }
 
@@ -137,6 +140,19 @@ void drop(queue* q, op& o) {
     change(q->kq, static_cast<okm_uptr>(o.ident), filter_of(o.kind), ev_delete);
 }
 
+// A message whose first part has left and whose rest will not: the connection takes no other.
+void cut(const op& o) {
+    if (o.used && o.kind == op_kind::send && o.moved > 0) okm::sys(okm::nr_shutdown, o.ident, 1 /* SHUT_WR */);
+}
+
+// A cancelled operation, handed back at the next wait; the caller holds the lock.
+void cancel(queue* q, op& o) {
+    const kal_u64 tag = o.tag;
+    cut(o);
+    drop(q, o);
+    finish(q, tag, -kal_err_closed);
+}
+
 bool regular(int fd) {
     okm::kstat64 st{};
     const okm_long r = okm::sys(okm::nr_fstat64, fd, reinterpret_cast<okm_long>(&st));
@@ -144,8 +160,8 @@ bool regular(int fd) {
 }
 
 // THE OPERATION, PERFORMED NOW THAT ITS FILTER REPORTED (or at submission, above). `room' is what
-// a write's filter reported, ~0 where nothing bounds it. Completes it and releases its slot; the
-// caller holds the lock.
+// the filter reported, the bytes there are or the bytes there is room for; ~0 where nothing bounds
+// it, or the other end has gone. Completes it and releases its slot; the caller holds the lock.
 void perform(queue* q, op& o, okm_uptr room) {
     kal_intptr result = 0;
     kal_uintptr word = 0, count = 0;
@@ -179,9 +195,26 @@ void perform(queue* q, op& o, okm_uptr room) {
             break;
         }
         case op_kind::recv: {
+            if (okm::message_conn(o.word) && room != ~okm_uptr{0}) {
+                const kal_uintptr next = okm_channel_next(kal_conn{ okm::conn_word(o.word) }, room);
+                if (next > room) {   // the rest of it at the next report
+                    change(q->kq, static_cast<okm_uptr>(o.ident), filt_read, ev_add, note_lowat, static_cast<okm_long>(next));
+                    return;
+                }
+            }
             const int e = kal_conn_recv(kal_conn{ o.word }, o.msg);
             result = e == kal_ok ? static_cast<kal_intptr>(o.msg->len) : -e;
             count = e == kal_ok ? o.msg->count : 0;
+            break;
+        }
+        case op_kind::send: {
+            const kal_message& m = *o.msg;
+            const bool message = okm::message_conn(o.word);
+            const int e = message ? okm_channel_send_part(kal_conn{ okm::conn_word(o.word) }, m.bytes, m.len, m.handles, m.count, room, &o.moved)
+                                  : okm_stream_send(o.ident, m.bytes, m.len, m.handles, m.count, room, &o.moved);
+            if (e == kal_err_again || (e == kal_ok && message && o.moved < okm_channel_size(m.len, m.count)))
+                return;   // the rest at the next report
+            result = e != kal_ok ? -e : static_cast<kal_intptr>(message ? m.len : o.moved);
             break;
         }
         case op_kind::accept: {
@@ -271,9 +304,7 @@ void event_forget(int fd, kal_uintptr process_word) {
             const bool match = process_word ? (o.kind == op_kind::exit && o.word == process_word)
                                             : (o.kind != op_kind::exit && o.ident == fd);
             if (!match) continue;
-            const kal_u64 tag = o.tag;
-            drop(q, o);
-            finish(q, tag, -kal_err_closed);
+            cancel(q, o);
             any = true;
         }
         spin_unlock(q->lock);
@@ -283,8 +314,8 @@ void event_forget(int fd, kal_uintptr process_word) {
 }
 
 kal_uintptr event_props() {
-    return KAL_EVENT_PROP_PIPE | KAL_EVENT_PROP_CONN | KAL_EVENT_PROP_MESSAGE | KAL_EVENT_PROP_FILE | KAL_EVENT_PROP_TERMINAL
-         | KAL_EVENT_PROP_EXIT;
+    return KAL_EVENT_PROP_PIPE | KAL_EVENT_PROP_CONN | KAL_EVENT_PROP_MESSAGE | KAL_EVENT_PROP_SEND | KAL_EVENT_PROP_FILE
+         | KAL_EVENT_PROP_TERMINAL | KAL_EVENT_PROP_EXIT;
 }
 
 void event_close(kal_event qh) {
@@ -294,6 +325,7 @@ void event_close(kal_event qh) {
     for (queue** p = &g_queues; *p; p = &(*p)->next)
         if (*p == q) { *p = q->next; break; }
     spin_unlock(g_lock);
+    for (kal_uintptr i = 0; i < q->ops_cap; ++i) cut(q->ops[i]);
     okm::sys(okm::nr_close, q->kq);   // its filters go with it
     if (q->ops) kal_free(q->ops, q->ops_cap * sizeof(op), alignof(op));
     if (q->ready) kal_free(q->ready, q->ready_cap * sizeof(done), alignof(done));
@@ -351,6 +383,13 @@ int kal_event_recv(kal_event q, kal_conn c, kal_message* m, kal_u64 tag) {
     return submit(q, o);
 }
 
+int kal_event_send(kal_event q, kal_conn c, const kal_message* m, kal_u64 tag) {
+    if (!m || m->size < sizeof(kal_message)) return kal_err_invalid;
+    op o;
+    o.kind = op_kind::send; o.tag = tag; o.ident = okm::unpack(okm::conn_word(c.h)); o.word = c.h; o.msg = const_cast<kal_message*>(m);
+    return submit(q, o);
+}
+
 int kal_event_accept(kal_event q, kal_listener l, kal_u64 tag) {
     op o;
     o.kind = op_kind::accept; o.tag = tag; o.ident = okm::unpack(okm::conn_word(l.h)); o.word = l.h;
@@ -383,8 +422,7 @@ int kal_event_cancel(kal_event qh, kal_u64 tag) {
     for (kal_uintptr i = 0; i < q->ops_cap; ++i) {
         op& o = q->ops[i];
         if (!o.used || o.tag != tag) continue;
-        drop(q, o);
-        finish(q, tag, -kal_err_closed);
+        cancel(q, o);
         spin_unlock(q->lock);
         ring(q);
         return kal_ok;
@@ -439,7 +477,7 @@ kal_intptr kal_event_wait(kal_event qh, kal_completion* out, kal_uintptr count, 
             for (kal_uintptr j = 0; j < q->ops_cap; ++j) {
                 op& o = q->ops[j];
                 if (!o.used || o.ident != static_cast<int>(e.ident) || filter_of(o.kind) != e.filter) continue;
-                perform(q, o, e.filter == filt_write ? (e.data > 0 ? static_cast<okm_uptr>(e.data) : 1) : ~okm_uptr{0});
+                perform(q, o, (e.flags & ev_eof) ? ~okm_uptr{0} : e.data > 0 ? static_cast<okm_uptr>(e.data) : 1);
                 break;
             }
             spin_unlock(q->lock);

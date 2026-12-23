@@ -13,13 +13,16 @@ Newest first, as the README kept them before it was shortened; the README states
   it, and APFS and HFS+ state `KAL_FS_PROP_DURABLE_FLUSH`. A flush takes as long as the device needs.
 - **When a file's entry last changed** (`kal_node_info::changed_ns`), in an enquiry and in a listing.
 - A start may carry 64 grants instead of 16.
+- **A send through a queue** (`src/event.cpp`, clause 7.24): what the socket's filter reports room for at each
+  report, keeping its place.
 
 Views of a started program (clauses 7.27 to 7.29) are not offered by this kernel to a program without
 privilege; their properties are not claimed and a start that asks for one is refused.
 
 Corrected: a directory with fewer rights keeps them when it is sent in a message, and is refused beside the
 bytes of a stream; it arrived with all of them. A rename between two volumes is `kal_err_not_supported`; it was
-reported as a failure of the device.
+reported as a failure of the device. A receive submitted to a queue is performed once the whole message is there; a
+sender stopped in the middle of one held the context that waits for them all.
 
 ## What 0.25.2 adds (openkal 0.27.2)
 
