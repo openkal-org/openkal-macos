@@ -15,6 +15,7 @@ Newest first, as the README kept them before it was shortened; the README states
 - A start may carry 64 grants instead of 16.
 - **A send through a queue** (`src/event.cpp`, clause 7.24): what the socket's filter reports room for at each
   report, keeping its place.
+- `KAL_PROCESS_PROP_TERMINATE_ASKS` (clause 7.31) is claimed: the request is the signal it was.
 
 Views of a started program (clauses 7.27 to 7.29) are not offered by this kernel to a program without
 privilege; their properties are not claimed and a start that asks for one is refused.

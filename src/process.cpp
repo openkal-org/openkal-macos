@@ -1710,7 +1710,7 @@ void okm_process_close(kal_process h) {
 // JOB_OBSERVE is claimed where a reference can be made (clause 7.18, 0.26):
 // where the boot session's name and this program's start can be read.
 kal_uintptr okm_process_props(void) { return (units_observable() ? KAL_PROCESS_PROP_JOB_OBSERVE : 0u) |
-    KAL_PROCESS_PROP_TERMINATE | KAL_PROCESS_PROP_STREAM_PASSING
+    KAL_PROCESS_PROP_TERMINATE | KAL_PROCESS_PROP_TERMINATE_ASKS | KAL_PROCESS_PROP_STREAM_PASSING
   | KAL_PROCESS_PROP_EXIT_STATUS
   | KAL_PROCESS_PROP_PIPE | KAL_PROCESS_PROP_GRANT_DIR
   | KAL_PROCESS_PROP_JOB | KAL_PROCESS_PROP_JOB_USAGE | KAL_PROCESS_PROP_JOB_LIMIT_SUPERVISED
