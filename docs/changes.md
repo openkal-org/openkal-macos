@@ -2,6 +2,13 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.25.4 corrects (openkal 0.27.4)
+
+`kal_env_image` answers the name the program was started by, its links followed, where the program's file has
+several names (hard links), and answers it for as long as the program runs. The kernel's record, asked since 0.25.3,
+is of the file, and gives the name last looked up: a program was told another name of its file once anything had
+started that one.
+
 ## What 0.25.3 adds (openkal 0.27.4)
 
 - **A unit is listed, paused and referred to from outside** (`src/process.cpp`, clause 7.26):

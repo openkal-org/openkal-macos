@@ -116,6 +116,66 @@ kal_intptr give(const char* v, kal_uintptr n, char* out, kal_uintptr cap) {
     if (out != nullptr && cap != 0) okm::copy(out, v, n < cap ? n : cap);
     return static_cast<kal_intptr>(n);
 }
+
+// `executable_path=' from the vector this kernel passes after the environment:
+// the name it was given to start this program, or null.
+const char* given_name() {
+    okm::ensure_recorded();
+    if (okm::g_envp == nullptr) return nullptr;
+    char** a = okm::g_envp;
+    while (*a) ++a;
+    for (++a; *a; ++a) {
+        const char key[] = "executable_path=";
+        kal_uintptr i = 0;
+        while (key[i] != '\0' && (*a)[i] == key[i]) ++i;
+        if (key[i] == '\0') return *a + i;
+    }
+    return nullptr;
+}
+
+bool node(const char* path, okm::kstat64& st) {
+    return !okm::failed(okm::sys(okm::nr_fstatat64, okm::at_fdcwd, reinterpret_cast<okm_long>(path),
+                                 reinterpret_cast<okm_long>(&st), 0));
+}
+
+// `path' with its links followed. The kernel names the directory, which has one
+// name; the last part is read here, because the kernel's name for a file is any
+// of the file's.
+bool followed(const char* path, char (&out)[2 * (okm::max_name + 1)]) {
+    char at[okm::max_name + 1], target[okm::max_name + 1];
+    okm_uptr len = okm::length(path);
+    if (len == 0 || len >= sizeof at) return false;
+    for (okm_uptr i = 0; i <= len; ++i) at[i] = path[i];
+    okm_uptr last = 0;   // where the last part begins
+    for (int hops = 0; ; ++hops) {
+        last = len;
+        while (last > 0 && at[last - 1] != '/') --last;
+        const okm_long n = okm::sys(okm::nr_readlinkat, okm::at_fdcwd, reinterpret_cast<okm_long>(at),
+                                    reinterpret_cast<okm_long>(target), sizeof target);
+        if (okm::failed(n)) break;   // no link
+        const okm_uptr from = target[0] == '/' ? 0 : last;
+        if (hops == 32 || n <= 0 || from + static_cast<okm_uptr>(n) >= sizeof at) return false;
+        for (okm_long i = 0; i < n; ++i) at[from + static_cast<okm_uptr>(i)] = target[i];
+        len = from + static_cast<okm_uptr>(n);
+        at[len] = '\0';
+    }
+    char part[okm::max_name + 1];
+    const okm_uptr size = len - last;
+    for (okm_uptr i = 0; i <= size; ++i) part[i] = at[last + i];
+    if (last == 0) at[last++] = '.';
+    at[last] = '\0';
+    const okm_long dir = okm::sys(okm::nr_openat, okm::at_fdcwd, reinterpret_cast<okm_long>(at),
+                                  0x8000 /* O_EVTONLY */ | okm::o_directory | okm::o_cloexec, 0);
+    if (okm::failed(dir)) return false;
+    out[0] = '\0';
+    const okm_long r = okm::sys(okm::nr_fcntl, dir, okm::f_getpath, reinterpret_cast<okm_long>(out));
+    okm::sys(okm::nr_close, dir);
+    if (okm::failed(r) || out[0] != '/') return false;
+    okm_uptr end = okm::length(out);
+    if (out[end - 1] != '/') out[end++] = '/';
+    for (okm_uptr i = 0; i <= size; ++i) out[end + i] = part[i];
+    return true;
+}
 }  // namespace
 
 kal_intptr kal_env_arg(kal_uintptr index, char* out, kal_uintptr cap) {
@@ -164,11 +224,16 @@ kal_intptr kal_env_var_at(kal_uintptr index, char* out, kal_uintptr cap) {
 
 // THE IMAGE THE KERNEL STARTED (0.17): what `proc_pidpath' answers, the
 // kernel's record of the file it mapped (`proc_info', PROC_PIDPATHINFO), which
-// is the file a link leads to; where that is refused, `executable_path=' from
-// the vector this kernel passes after the environment, which is the name the
-// kernel was given. This call answers 0 and writes the name, as `proc_pidpath'
-// reads it; before 0.25.3 the 0 was taken for a refusal, and a program started
-// by a link was told the link.
+// is the file a link leads to; where that is refused, the name the kernel was
+// given. This call answers 0 and writes the name, as `proc_pidpath' reads it;
+// before 0.25.3 the 0 was taken for a refusal, and a program started by a link
+// was told the link.
+//
+// A FILE OF SEVERAL NAMES (hard links) is one record to the kernel, which
+// answers the name last looked up: a program was told another of its file's
+// names once anything had started that one, so its answer changed as it ran
+// (0.25.4; mcpp, whose build directories hold links to it). The name such a
+// program was started by is the one it was given, its links followed.
 // A program built for its environment was loaded by nothing the interface
 // names (clause 12: only an image has a loader to name).
 kal_intptr kal_env_loader(char* out, kal_uintptr cap) {
@@ -177,26 +242,19 @@ kal_intptr kal_env_loader(char* out, kal_uintptr cap) {
 }
 
 kal_intptr kal_env_image(char* out, kal_uintptr cap) {
-    char buf[4096];
-    buf[0] = '\0';
-    if (!okm::failed(okm::sys(okm::nr_proc_info, 2 /* PROC_INFO_CALL_PIDINFO */,
-                              okm::sys(okm::nr_getpid), 11 /* PROC_PIDPATHINFO */, 0,
-                              reinterpret_cast<okm_long>(buf), sizeof buf))) {
-        kal_uintptr len = 0; while (len < sizeof buf && buf[len] != '\0') ++len;
-        if (len > 0) return give(buf, len, out, cap);
-    }
-    okm::ensure_recorded();
-    if (okm::g_envp != nullptr) {
-        char** a = okm::g_envp;
-        while (*a) ++a;
-        for (++a; *a; ++a) {
-            const char key[] = "executable_path=";
-            kal_uintptr i = 0;
-            while (key[i] != '\0' && (*a)[i] == key[i]) ++i;
-            if (key[i] == '\0') return give(*a + i, okm::length(*a + i), out, cap);
-        }
-    }
-    return -kal_err_not_found;
+    char kernel[4096];
+    kernel[0] = '\0';
+    (void)okm::sys(okm::nr_proc_info, 2 /* PROC_INFO_CALL_PIDINFO */, okm::sys(okm::nr_getpid),
+                   11 /* PROC_PIDPATHINFO */, 0, reinterpret_cast<okm_long>(kernel), sizeof kernel);
+    kernel[sizeof kernel - 1] = '\0';
+    const char* given = given_name();
+    if (kernel[0] == '\0') return given ? give(given, okm::length(given), out, cap) : -kal_err_not_found;
+    okm::kstat64 file{}, other{};
+    char named[2 * (okm::max_name + 1)];
+    const bool several = node(kernel, file) && okm::stat_nlink(file) > 1;
+    if (several && given && followed(given, named) && node(named, other) && other.dev == file.dev && other.ino == file.ino)
+        return give(named, okm::length(named), out, cap);
+    return give(kernel, okm::length(kernel), out, cap);
 }
 
 // For conventions only, as the declaration restricts it.
