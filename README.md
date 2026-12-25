@@ -8,7 +8,7 @@ system's C library where a C library above it would define the same name, so one
 openkal = "^0.27.5"
 
 [target.'cfg(os = "macos")'.dependencies]
-openkal-macos = "^0.25.5"
+openkal-macos = "^0.25.7"
 ```
 
 Every interface of openkal is provided, on `arm64` and `x86_64`. By default it borrows the program's runtime; with

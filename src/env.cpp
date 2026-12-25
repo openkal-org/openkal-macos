@@ -48,7 +48,7 @@ void ensure_recorded() {
     record(*_NSGetArgc(), *_NSGetArgv(), *_NSGetEnviron());
 }
 
-// THE VECTOR AS IT IS, IN ANOTHER'S PROCESS (0.25.5): the program changes its named values
+// THE VECTOR AS IT IS, IN ANOTHER'S PROCESS (0.25.7): the program changes its named values
 // through its C library, which moves the vector when it grows, and an image it opened
 // afterwards --- or asked of again --- is told what they are then.
 char** environment() {
@@ -96,7 +96,7 @@ namespace {
 // a shell it runs could not undo it. `kal_process_spawn' gives the default back
 // to the program it starts when the ignore was made here (process.cpp).
 //
-// IN ANOTHER'S PROCESS IT IS NOT DONE (0.25.5): how the signal is treated is that
+// IN ANOTHER'S PROCESS IT IS NOT DONE (0.25.7): how the signal is treated is that
 // program's, and each write sees to its own (lent.cpp).
 void ignore_sigpipe() {
     if (okm::lent()) return;

@@ -479,7 +479,7 @@ int anonymous_file(kal_uintptr len, kal_file* out) {
 
 namespace {
 
-// THE DIRECTORIES OF ANOTHER'S PROCESS (0.25.5, clause 10.2): the one the program works in and
+// THE DIRECTORIES OF ANOTHER'S PROCESS (0.25.7, clause 10.2): the one the program works in and
 // its root, named and not held (lent.h). What a starter granted is not read: the descriptors it
 // numbered are that program's, which may have closed them and given their numbers to others.
 //

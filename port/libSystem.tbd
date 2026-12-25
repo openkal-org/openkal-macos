@@ -46,10 +46,9 @@ current-version: 1351.0.0
 # linking a program that calls the enquiry and reading what the linker asked
 # for, after a first attempt that had the pair the wrong way round.
 #
-# THREE MORE IN 0.21.0 (openkal 0.23): a part's greatest protection lowered,
+# TWO MORE IN 0.21.0 (openkal 0.23): a part's greatest protection lowered,
 # which is a routine of this system's Mach interface and not a call
-# (`mach_vm_protect', and the task it is asked of, `mach_task_self_'), and a
-# started program held to its grants (`sandbox_init_with_parameters'). The same
+# (`mach_vm_protect', and the task it is asked of, `mach_task_self_'). The same
 # rule admits them: this system's library defines them, and no C library in
 # this ecosystem does.
 #
@@ -62,9 +61,11 @@ current-version: 1351.0.0
 # image and find a name in it (`NSAddImage', `NSLookupSymbolInImage',
 # `NSAddressOfSymbol'), through which openkal.secret asks Security.framework
 # whether the default keychain is unlocked before the system's tool could ask a
-# person (src/secret.cpp). `dlopen' would do the same and is a name a C library
+# person (src/secret.cpp), and a confined start has its rules compiled
+# (src/sandbox.cpp). `dlopen' would do the same and is a name a C library
 # above may define for itself; these are names no C library in this ecosystem
-# defines. They are referenced weakly: a system without them is not asked.
+# defines. They are referenced weakly: a system without them is not asked, and
+# starts nothing confined.
 #
 # `dyld_stub_binder' is not called by anything here or in any source: it is
 # referenced by the LINKER, for the lazy binding it emits, and it is therefore a
@@ -94,7 +95,7 @@ exports:
                    _pthread_get_stackaddr_np, _pthread_get_stacksize_np,
                    _pthread_set_qos_class_self_np, _pthread_threadid_np,
                    __pthread_self, dyld_stub_binder,
-                   _mach_task_self_, _mach_vm_protect, _sandbox_init_with_parameters,
+                   _mach_task_self_, _mach_vm_protect,
                    __NSGetArgc, __NSGetArgv, __NSGetEnviron,
                    _NSAddImage, _NSAddressOfSymbol, _NSLookupSymbolInImage ]
   - targets:     [ x86_64-macos ]

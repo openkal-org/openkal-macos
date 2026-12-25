@@ -2,7 +2,7 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
-## What 0.25.5 adds (openkal 0.27.5)
+## What 0.25.7 adds (openkal 0.27.5)
 
 A program of this system that uses a library written above openkal states so by defining
 `openkal_process_lent` (openkal 0.27.5, clause 10.2), and the process stays as it arranged it (`src/lent.h`,
@@ -29,6 +29,15 @@ Corrected: what is wrong with an endpoint is told apart (`src/sys.h`, `src/endpo
 alike: one that is taken is `kal_err_exists`, a connection to where nothing listens `kal_err_not_found`, an address this
 machine does not have `kal_err_invalid`, a family it does not have `kal_err_not_supported`. Each was `kal_err_io`; a name
 in a directory was told apart already.
+
+## What 0.25.6 corrects (openkal 0.27.4)
+
+**A confined start in a program with a graphics device.** The duplicate compiled the sandbox's rules
+(`sandbox_init_with_parameters`). The compiler writes to the system's log, whose records such a program keeps in memory
+a duplicate does not receive: the duplicate was ended by a signal at every start, and `kal_process_wait` reported that
+end as the program's. The rules are now compiled before the duplication (`src/sandbox.cpp`), and the duplicate makes one
+kernel call. Rules the system refuses are `kal_err_invalid` before anything starts. A confined start no longer performs
+the preparations of this system's `fork`; `kal_space_start` does as before.
 
 ## What 0.25.4 corrects (openkal 0.27.4)
 

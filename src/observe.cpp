@@ -318,7 +318,7 @@ alignas(16) unsigned char g_alt_stack[256 * 1024];
 // entry, because a fault that is a touch being recorded (below) is resolved
 // and the program continues.
 //
-// Another's process keeps the treatment of faults it has (0.25.5), and none is claimed
+// Another's process keeps the treatment of faults it has (0.25.7), and none is claimed
 // (`okm_debug_props').
 [[gnu::constructor(103)]] void install_fault_report() {
     if (!kHandlers || okm::lent()) return;
@@ -495,7 +495,7 @@ int  kal_prof_counter(const char*, kal_uintptr, const volatile kal_u64*) { retur
 void kal_prof_mark(const char*, kal_uintptr, int) {}
 
 // Both observe by a treatment of the process: a timer's signal, and a fault that is the
-// handler's to resolve. Neither is done in another's (0.25.5).
+// handler's to resolve. Neither is done in another's (0.25.7).
 kal_uintptr okm_prof_props(void) { return kHandlers && !okm::lent() ? KAL_PROF_PROP_SAMPLES | KAL_PROF_PROP_TOUCHES : 0; }
 
 int kal_prof_sample_begin(kal_u32 per_second) {
