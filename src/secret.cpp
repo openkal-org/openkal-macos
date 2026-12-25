@@ -55,6 +55,7 @@
 #include "sys.h"
 #include "internal.h"
 #include "handle.h"
+#include "loader.h"
 #include <openkal/secret.h>
 #include <openkal/memory.h>
 #include <openkal/process.h>
@@ -63,17 +64,6 @@
 #include <openkal/timeout.h>
 
 namespace okm { extern char** g_envp; void ensure_recorded(); }
-
-// The loader's own way to bring in an image and find a name in it, older than
-// `dlopen' on this system and kept by it (port/libSystem.tbd). Weak: a system
-// without them leaves the keychain's state unasked.
-extern "C" {
-struct mach_header;
-const struct mach_header* NSAddImage(const char* image, unsigned options) __attribute__((weak_import));
-void* NSLookupSymbolInImage(const struct mach_header* image, const char* name, unsigned options)
-    __attribute__((weak_import));
-void* NSAddressOfSymbol(void* symbol) __attribute__((weak_import));
-}
 
 namespace {
 
@@ -135,21 +125,12 @@ framework g_framework;
 int       g_reached;   // 0 not yet, 1 being reached, 2 reached, 3 not reachable
 
 bool load(framework& f) {
-    if (NSAddImage == nullptr || NSLookupSymbolInImage == nullptr || NSAddressOfSymbol == nullptr) return false;
-    constexpr unsigned add_return_on_error = 0x1;      // NSADDIMAGE_OPTION_RETURN_ON_ERROR
-    constexpr unsigned lookup_return_on_error = 0x4;   // NSLOOKUPSYMBOLINIMAGE_OPTION_RETURN_ON_ERROR
-    const mach_header* security =
-        NSAddImage("/System/Library/Frameworks/Security.framework/Versions/A/Security", add_return_on_error);
+    const mach_header* security = okm::image("/System/Library/Frameworks/Security.framework/Versions/A/Security");
     const mach_header* foundation =
-        NSAddImage("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", add_return_on_error);
-    if (security == nullptr || foundation == nullptr) return false;
-    void* a = NSLookupSymbolInImage(security, "_SecKeychainCopyDefault", lookup_return_on_error);
-    void* b = NSLookupSymbolInImage(security, "_SecKeychainGetStatus", lookup_return_on_error);
-    void* c = NSLookupSymbolInImage(foundation, "_CFRelease", lookup_return_on_error);
-    if (a == nullptr || b == nullptr || c == nullptr) return false;
-    f.copy_default = reinterpret_cast<copy_default_fn>(NSAddressOfSymbol(a));
-    f.get_status   = reinterpret_cast<get_status_fn>(NSAddressOfSymbol(b));
-    f.release      = reinterpret_cast<release_fn>(NSAddressOfSymbol(c));
+        okm::image("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation");
+    f.copy_default = okm::named<copy_default_fn>(security, "_SecKeychainCopyDefault");
+    f.get_status   = okm::named<get_status_fn>(security, "_SecKeychainGetStatus");
+    f.release      = okm::named<release_fn>(foundation, "_CFRelease");
     return f.copy_default != nullptr && f.get_status != nullptr && f.release != nullptr;
 }
 

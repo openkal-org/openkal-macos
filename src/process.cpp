@@ -2,17 +2,7 @@
 #include "internal.h"
 #include "handle.h"
 #include "rights.h"
-
-// This system's sandbox, which its library supplies and no C library in this
-// ecosystem defines (port/libSystem.tbd); and the parts of its `fork' a
-// confined start duplicates with (space.cpp).
-extern "C" int sandbox_init_with_parameters(const char* profile, unsigned long long flags,
-                                            const char* const parameters[], char** error);
-namespace okm {
-void fork_prepare();
-void fork_parent();
-void fork_child();
-}
+#include "sandbox.h"
 #include <openkal/process.h>
 #include <openkal/memory.h>
 #include <openkal/task.h>
@@ -38,13 +28,13 @@ bool units_observable();   // defined beside the unit's reference (clause 7.18)
 
 // --- confinement (0.23): this system's sandbox ---------------------------------
 //
-// THE RULES ARE THIS SYSTEM'S PROFILE LANGUAGE, applied to the started program
-// before it is replaced (`sandbox_init_with_parameters'), and kept across the
-// replacement. Everything is allowed but reading a file's content outside the
-// grants and this system's own libraries, and writing outside the grants that
-// are not read-only and the devices a program writes to. Asking whether a name
-// exists, and what it is, is not refused: it reveals what the name is, which
-// the rule above already allows a program to learn by trying.
+// THE RULES ARE THIS SYSTEM'S PROFILE LANGUAGE, compiled before the duplication,
+// applied to the started program before it is replaced (src/sandbox.cpp), and
+// kept across the replacement. Everything is allowed but reading a file's
+// content outside the grants and this system's own libraries, and writing
+// outside the grants that are not read-only and the devices a program writes to.
+// Asking whether a name exists, and what it is, is not refused: it reveals what
+// the name is, which the rule above already allows a program to learn by trying.
 //
 // THE RULES ARE AS LONG AS THE GRANTS MAKE THEM (0.22.1). A fixed 16 KiB was
 // exceeded by sixteen long grants, and the start was refused with
@@ -1082,8 +1072,8 @@ int kal_process_spawn(const kal_spawn* how,
     if (n >= sizeof whole - 1) return kal_err_invalid;
     whole[n] = '\0';
 
-    // CONFINED (0.23): the rules are written here, before the duplication, and
-    // applied in the duplicate before it is replaced.
+    // CONFINED (0.23): the rules are written and compiled here, before the
+    // duplication, and applied in the duplicate before it is replaced.
     profile rules;
     if (confine) {
         const int built = rules.build(granted, grant_rights, how->grant_count, whole);
@@ -1093,6 +1083,11 @@ int kal_process_spawn(const kal_spawn* how,
         if (!rules.put("(version 1)\n(allow default)\n")) return kal_err_no_space;
     }
     if (no_network && !rules.put(kNoNetwork)) return kal_err_no_space;
+    okm::sandbox compiled;
+    if (sandboxed) {
+        const int made = compiled.compile(rules.text);
+        if (made != kal_ok) return made;
+    }
 
     const okm_long in = streams ? static_cast<okm_long>(streams->in.h)  : 0;
     const okm_long ou = streams ? static_cast<okm_long>(streams->out.h) : 0;
@@ -1111,14 +1106,10 @@ int kal_process_spawn(const kal_spawn* how,
     exec_report report;
     report.open(how->grant_count + carry.records);
 
-    // A CONFINED START DUPLICATES AS THIS SYSTEM'S `fork' DOES (space.cpp):
-    // the duplicate calls into this system's library to apply the rules, and the
-    // library's locks must be consistent there. Any other start calls nothing
-    // there, and duplicates without the protocol, as before.
+    // THE DUPLICATE CALLS NOTHING OF THIS SYSTEM'S LIBRARIES, a confined one but
+    // the application of rules compiled above, which is one kernel call.
     bool is_duplicate = false;
-    if (sandboxed) okm::fork_prepare();
     const okm_long child = okm::duplicate(is_duplicate);
-    if (sandboxed && !is_duplicate) okm::fork_parent();
     if (okm::failed(child)) { report.close_both(); return okm::translate(child); }
 
     // The duplicate is distinguished by the second value the call returns and
@@ -1126,7 +1117,6 @@ int kal_process_spawn(const kal_spawn* how,
     // reason, and what happens to an implementation that tests the first alone,
     // are in src/sys.h beside the call.
     if (is_duplicate) {
-        if (sandboxed) okm::fork_child();
         // WHAT THE STARTED PROGRAM RECEIVES IS THE THREE STREAMS AND THE GRANTED
         // DIRECTORIES, AND NOTHING ELSE (SPEC.md clause 7.13).
         //
@@ -1225,13 +1215,10 @@ int kal_process_spawn(const kal_spawn* how,
         // CONFINED, OR OFF THE NETWORK: the rules, before the replacement; the
         // sandbox stays across it and is inherited by every program it starts.
         // A sandbox that could not be made is a start that failed.
-        if (sandboxed) {
-            char* error = nullptr;
-            if (sandbox_init_with_parameters(rules.text, 0, nullptr, &error) != 0) {
-                report.say(-okm::e_perm);
-                okm::sys(okm::nr_exit, 127);
-                for (;;) { }
-            }
+        if (sandboxed && !compiled.apply()) {
+            report.say(-okm::e_perm);
+            okm::sys(okm::nr_exit, 127);
+            for (;;) { }
         }
 
         const okm_long why = okm::sys(okm::nr_execve, reinterpret_cast<okm_long>(whole),
