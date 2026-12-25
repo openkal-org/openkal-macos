@@ -1,5 +1,6 @@
 #include "rights.h"
 #include "handle.h"
+#include "lent.h"
 #include <openkal/memory.h>
 
 namespace okm { int resource_preference(); }
@@ -179,6 +180,7 @@ okm_uptr full_path(const entry& e, const char* name, okm_uptr len, char* out, ok
 void flush(root& r) {
     if (r.record < 0 || r.batched == 0) return;
     okm_uptr at = 0;
+    const okm::quietly without_signal(r.record);
     while (at < r.batched) {
         const okm_long w = okm::sys(okm::nr_write, r.record, reinterpret_cast<okm_long>(r.batch + at),
                                     static_cast<okm_long>(r.batched - at));

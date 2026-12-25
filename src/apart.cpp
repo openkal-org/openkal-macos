@@ -12,6 +12,7 @@
 #include "sys.h"
 #include "handle.h"
 #include "rights.h"
+#include "lent.h"
 #include <openkal/fs.h>
 
 namespace okm { kal_uintptr volume_props_of(int fd); }   // fs.cpp
@@ -30,7 +31,7 @@ okm_long lock(okm_long fd, okm_long how) {
 }  // namespace
 
 extern "C" int kal_fs_dir_apart(kal_dir base, kal_dir kept, kal_dir* out) {
-    const int b = okm::unpack(base.h), k = okm::unpack(kept.h);
+    const okm::directory b(base.h), k(kept.h);
     if (b < 0 || k < 0 || out == nullptr) return kal_err_invalid;
     if ((okm::rights::of(k) & okm::rights::read_only) != 0) return kal_err_permission;
     if ((okm::volume_props_of(k) & KAL_FS_PROP_APART) == 0) return kal_err_not_supported;

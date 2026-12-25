@@ -9,6 +9,7 @@
 // only inside the stack of the context it interrupted.
 #include "sys.h"
 #include "internal.h"
+#include "lent.h"
 #include <openkal/debug.h>
 #include <openkal/exec.h>
 #include <openkal/prof.h>
@@ -316,8 +317,11 @@ alignas(16) unsigned char g_alt_stack[256 * 1024];
 // program ends as this system ends it, its report kept; it is not reset on
 // entry, because a fault that is a touch being recorded (below) is resolved
 // and the program continues.
+//
+// Another's process keeps the treatment of faults it has (0.25.5), and none is claimed
+// (`okm_debug_props').
 [[gnu::constructor(103)]] void install_fault_report() {
-    if (!kHandlers) return;
+    if (!kHandlers || okm::lent()) return;
     struct { void* sp; okm_uptr size; int flags; } ss{ g_alt_stack, sizeof g_alt_stack, 0 };
     okm::sys(okm::nr_sigaltstack, reinterpret_cast<okm_long>(&ss), 0);
     static const int faults[4] = { 11, 10, 4, 8 };
@@ -469,7 +473,7 @@ extern "C" void okm_sample_handler(int, void*, void* uc) {
 
 extern "C" {
 
-kal_uintptr okm_debug_props(void) { return kHandlers ? KAL_DEBUG_PROP_FAULT_REPORT : 0; }
+kal_uintptr okm_debug_props(void) { return kHandlers && !okm::lent() ? KAL_DEBUG_PROP_FAULT_REPORT : 0; }
 
 kal_intptr kal_debug_symbolize(kal_uintptr address, char* out, kal_uintptr cap, kal_uintptr* start) {
     if (address == 0) return -static_cast<kal_intptr>(kal_err_not_found);
@@ -490,10 +494,12 @@ int  kal_prof_active(void) { return 0; }
 int  kal_prof_counter(const char*, kal_uintptr, const volatile kal_u64*) { return kal_ok; }
 void kal_prof_mark(const char*, kal_uintptr, int) {}
 
-kal_uintptr okm_prof_props(void) { return kHandlers ? KAL_PROF_PROP_SAMPLES | KAL_PROF_PROP_TOUCHES : 0; }
+// Both observe by a treatment of the process: a timer's signal, and a fault that is the
+// handler's to resolve. Neither is done in another's (0.25.5).
+kal_uintptr okm_prof_props(void) { return kHandlers && !okm::lent() ? KAL_PROF_PROP_SAMPLES | KAL_PROF_PROP_TOUCHES : 0; }
 
 int kal_prof_sample_begin(kal_u32 per_second) {
-    if (!kHandlers) return kal_err_not_supported;
+    if (!kHandlers || okm::lent()) return kal_err_not_supported;
     if (per_second == 0 || per_second > 10000) return kal_err_invalid;
     if (__atomic_load_n(&g_ring.on, __ATOMIC_ACQUIRE)) return kal_err_again;
     if (!g_ring.slots) {
@@ -546,7 +552,7 @@ int kal_prof_sample_end(void) {
 
 // TOUCHES (0.23).
 int kal_prof_touch_begin(const void* at, kal_uintptr size) {
-    if (!kHandlers) return kal_err_not_supported;
+    if (!kHandlers || okm::lent()) return kal_err_not_supported;
     const okm_uptr g = kal_exec_granularity();
     const okm_uptr from = reinterpret_cast<okm_uptr>(at);
     if (size == 0 || (from & (g - 1)) != 0 || (size & (g - 1)) != 0) return kal_err_invalid;

@@ -1,11 +1,15 @@
 #include "sys.h"
 #include "rights.h"
+#include "lent.h"
 #include <openkal/abort.h>
 
 extern "C" {
 
 [[noreturn]] void kal_abort(const char* msg, kal_uintptr len) {
-    if (msg != nullptr && len != 0) okm::write_all(2, msg, len);
+    if (msg != nullptr && len != 0) {
+        const okm::quietly without_signal(2);
+        okm::write_all(2, msg, len);
+    }
     // The kernel's own means of stopping a program whose state has been
     // declared impossible. A status that no program returns is what makes it
     // distinguishable from an ordinary end, which is what the specification

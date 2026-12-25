@@ -1,4 +1,5 @@
 #include "sys.h"
+#include "lent.h"
 #include <openkal/stream.h>
 
 extern "C" {
@@ -11,6 +12,7 @@ kal_stream kal_stderr(void) { return kal_stream{2}; }
 kal_intptr kal_stream_write(kal_stream s, const void* buf, kal_uintptr len) {
     const auto* p = static_cast<const unsigned char*>(buf);
     kal_uintptr done = 0;
+    const okm::quietly without_signal(static_cast<okm_long>(s.h));
     while (done < len) {
         const okm_long r = okm::sys(okm::nr_write, static_cast<okm_long>(s.h),
                                     reinterpret_cast<okm_long>(p + done),

@@ -29,6 +29,7 @@
 #include "handle.h"
 #include "internal.h"
 #include "rights.h"
+#include "lent.h"
 #include <openkal/conn.h>
 #include <openkal/types.h>
 
@@ -82,7 +83,7 @@ bool is_directory(int fd) {
         && (okm::stat_mode(st) & okm::s_ifmt) == okm::s_ifdir;
 }
 
-int descriptor_of(const kal_handle& c) {
+int descriptor_of(const kal_handle& c, okm::directory& dir) {
     switch (c.kind) {
         case KAL_KIND_STREAM:
         case KAL_KIND_STREAM_OWNED: {
@@ -90,7 +91,7 @@ int descriptor_of(const kal_handle& c) {
             return fd >= 0 && fd < okm::kMaxDescriptor ? static_cast<int>(fd) : -1;
         }
         case KAL_KIND_DIR: {
-            const int fd = okm::unpack(c.h);
+            const int fd = dir.open(c.h);
             return fd >= 0 && is_directory(fd) ? fd : -1;
         }
         case KAL_KIND_FILE: {
@@ -204,12 +205,13 @@ int okm_channel_send_part(kal_conn c, const void* bytes, kal_uintptr len, const 
     if (len > kMaxBytes || count > kMaxHandles) return kal_err_invalid;
     kal_u32 head[2 + kMaxHandles];
     int carried[kMaxHandles];
+    okm::directory dirs[kMaxHandles];
     head[0] = static_cast<kal_u32>(len);
     head[1] = static_cast<kal_u32>(count);
     for (kal_uintptr i = 0; i < count; ++i) {
         // A unit is carried where one can be kept (clause 7.26), which this kernel has no set for.
         if (handles[i].kind == KAL_KIND_JOB && handles[i].h != 0) return kal_err_not_supported;
-        carried[i] = descriptor_of(handles[i]);
+        carried[i] = descriptor_of(handles[i], dirs[i]);
         if (carried[i] < 0) return kal_err_invalid;
         head[2 + i] = static_cast<kal_u32>(handles[i].kind);
         if (handles[i].kind != KAL_KIND_DIR) continue;
@@ -235,6 +237,7 @@ int okm_channel_send_part(kal_conn c, const void* bytes, kal_uintptr len, const 
     m.iov = part;
     m.iovlen = part_of(whole, *moved, within(okm_channel_size(len, count) - *moved, room, m.controllen), part);
     okm_long r;
+    const okm::quietly without_signal(fd);
     do {
         r = okm::sys(nr_sendmsg, fd, reinterpret_cast<okm_long>(&m), 0);
     } while (okm::interrupted(r));
@@ -401,10 +404,11 @@ int okm_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle
         return kal_err_invalid;
     if (count > kMaxHandles || (count > 0 && len == 0)) return kal_err_invalid;
     int carried[kMaxHandles];
+    okm::directory dirs[kMaxHandles];
     for (kal_uintptr i = 0; i < count; ++i) {
         if (handles[i].kind == KAL_KIND_CONN) return kal_err_invalid;
         if (handles[i].kind == KAL_KIND_JOB) return kal_err_not_supported;
-        carried[i] = descriptor_of(handles[i]);
+        carried[i] = descriptor_of(handles[i], dirs[i]);
         if (carried[i] < 0) return kal_err_invalid;
         // The convention has no place for what a directory may not do.
         if (handles[i].kind == KAL_KIND_DIR && okm::rights::of(carried[i]) != 0) return kal_err_not_supported;
@@ -425,6 +429,7 @@ int okm_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle
     }
     iov[0].len = within(len, room, m.controllen);
     okm_long r;
+    const okm::quietly without_signal(fd);
     do {
         r = okm::sys(nr_sendmsg, fd, reinterpret_cast<okm_long>(&m), 0);
     } while (okm::interrupted(r));

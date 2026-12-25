@@ -2,6 +2,22 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.25.5 adds (openkal 0.27.5)
+
+A program of this system that uses a library written above openkal states so by defining
+`openkal_process_lent` (openkal 0.27.5, clause 10.2), and the process stays as it arranged it (`src/lent.h`,
+`KAL_PROCESS_PROP_LENT`). A program that states nothing is as before.
+
+- **Signals.** `SIGPIPE` and the faults keep the treatment they have. This system sends the signal of a write that
+  nobody reads to the process and not to the writing context, so the open description is marked for the length of the
+  write (`F_SETNOSIGPIPE`, `src/lent.cpp`) and unmarked after it.
+- **Directories.** The first is the one the program works in and the second its root, whenever a name beneath them is
+  used. Neither is held. What a starter granted is not taken over.
+- **Named values** are those the program has when one is asked for.
+- **Not claimed:** requests to end, samples and touches, the report of a fault.
+
+A program started in `/` is given that directory once: it was given it twice under one name, and names are distinct.
+
 ## What 0.25.4 corrects (openkal 0.27.4)
 
 `kal_env_image` answers the name the program was started by, its links followed, where the program's file has

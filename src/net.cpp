@@ -2,6 +2,7 @@
 #include "internal.h"
 #include "handle.h"
 #include "endpoint.h"
+#include "lent.h"
 #include <openkal/conn.h>
 
 // openkal.net upon this kernel's socket calls.
@@ -58,7 +59,7 @@ namespace okm {
 // address holds 104 bytes. A channel's rendezvous binds the same kind of
 // socket the same way (channel.cpp).
 int at_name(kal_dir base, const char* name, kal_uintptr len, bool listen, kal_uintptr& out) {
-    const int dir = okm::unpack(base.h);
+    const okm::directory dir(base.h);
     if (dir < 0 || len == 0 || len > 103 || !okm::acceptable(name, len)) return kal_err_invalid;
     for (kal_uintptr i = 0; i < len; ++i) if (name[i] == '/') return kal_err_invalid;
     if ((okm::volume_props_of(dir) & KAL_FS_PROP_LOCAL_ENDPOINT) == 0) return kal_err_not_supported;
