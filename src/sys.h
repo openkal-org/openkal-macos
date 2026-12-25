@@ -285,6 +285,7 @@ enum : int {
     // the wrong kind returns, and 102 is the one a socket returns.
     e_notsup = 45,
     e_timedout = 60, e_connreset = 54, e_dquot = 69, e_opnotsupp = 102,
+    e_afnosupport = 47, e_addrinuse = 48, e_addrnotavail = 49, e_connrefused = 61,
 };
 
 enum : okm_long {
@@ -366,10 +367,13 @@ inline int translate(okm_long r) {
         case e_acces: case e_perm: case e_rofs:          return 6;  // permission
         // e_xdev: a name in another volume, which only a copy reaches.
         case e_nosys: case e_opnotsupp: case e_notsup:
-        case e_xdev:                                     return 7;  // unsupported
+        case e_xdev: case e_afnosupport:                 return 7;  // unsupported
         case e_pipe: case e_connreset:                   return 8;  // closed
-        case e_noent: case e_child: case e_nodev:        return 9;  // not found
-        case e_exist: case e_busy:                       return 10; // exists
+        // e_connrefused, e_addrinuse: nothing listens at a place, or something is there
+        // already --- of a name in a directory and of an endpoint alike.
+        case e_noent: case e_child: case e_nodev:
+        case e_connrefused:                              return 9;  // not found
+        case e_exist: case e_busy: case e_addrinuse:     return 10; // exists
         case e_notempty:                                 return 11; // not empty
         case e_isdir:                                    return 12; // is directory
         case e_notdir:                                   return 13; // not directory

@@ -2,6 +2,7 @@
 #include "internal.h"
 #include "handle.h"
 #include "endpoint.h"
+#include "lent.h"
 #include <openkal/conn.h>
 
 // openkal.net upon this kernel's socket calls.
@@ -58,7 +59,7 @@ namespace okm {
 // address holds 104 bytes. A channel's rendezvous binds the same kind of
 // socket the same way (channel.cpp).
 int at_name(kal_dir base, const char* name, kal_uintptr len, bool listen, kal_uintptr& out) {
-    const int dir = okm::unpack(base.h);
+    const okm::directory dir(base.h);
     if (dir < 0 || len == 0 || len > 103 || !okm::acceptable(name, len)) return kal_err_invalid;
     for (kal_uintptr i = 0; i < len; ++i) if (name[i] == '/') return kal_err_invalid;
     if ((okm::volume_props_of(dir) & KAL_FS_PROP_LOCAL_ENDPOINT) == 0) return kal_err_not_supported;
@@ -84,8 +85,6 @@ int at_name(kal_dir base, const char* name, kal_uintptr len, bool listen, kal_ui
     if (!okm::failed(r) && listen) r = okm::sys(okm::nr_listen, fd, 128);
     if (okm::failed(r)) {
         okm::sys(okm::nr_close, fd);
-        if (listen && r == -48 /* EADDRINUSE */) return kal_err_exists;
-        if (!listen && (r == -2 /* ENOENT */ || r == -61 /* ECONNREFUSED */)) return kal_err_not_found;
         return okm::translate(r);
     }
     out = okm::pack(static_cast<int>(fd));
@@ -167,7 +166,7 @@ int okm_net_listen(const kal_endpoint* local, kal_listener* out) {
                                     static_cast<okm_long>(len));
         okm::failed(r)) {
         okm::sys(okm::nr_close, fd);
-        return okm::translate(r);
+        return okm::bind_error(r);
     }
 
     // The backlog the kernel is asked for. A number rather than a name, because

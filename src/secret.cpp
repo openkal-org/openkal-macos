@@ -55,6 +55,7 @@
 #include "sys.h"
 #include "internal.h"
 #include "handle.h"
+#include "lent.h"
 #include "loader.h"
 #include <openkal/secret.h>
 #include <openkal/memory.h>
@@ -62,8 +63,6 @@
 #include <openkal/stream.h>
 #include <openkal/time.h>
 #include <openkal/timeout.h>
-
-namespace okm { extern char** g_envp; void ensure_recorded(); }
 
 namespace {
 
@@ -215,13 +214,13 @@ struct environment {
     kal_uintptr  count = 0;
     kal_uintptr  room  = 0;
     bool make() {
-        okm::ensure_recorded();
-        for (char** e = okm::g_envp; e && *e; ++e) ++room;
+        char** const values = okm::environment();
+        for (char** e = values; e && *e; ++e) ++room;
         if (room == 0) return true;
         items = static_cast<const char**>(kal_alloc(room * sizeof(const char*), alignof(const char*)));
         lens  = static_cast<kal_uintptr*>(kal_alloc(room * sizeof(kal_uintptr), alignof(kal_uintptr)));
         if (items == nullptr || lens == nullptr) return false;
-        for (char** e = okm::g_envp; e && *e && count < room; ++e) {
+        for (char** e = values; e && *e && count < room; ++e) {
             const okm_uptr n = okm::length(*e);
             okm_uptr eq = 0;
             while (eq < n && (*e)[eq] != '=') ++eq;

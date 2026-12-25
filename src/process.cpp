@@ -2,6 +2,7 @@
 #include "internal.h"
 #include "handle.h"
 #include "rights.h"
+#include "lent.h"
 #include "sandbox.h"
 #include <openkal/process.h>
 #include <openkal/memory.h>
@@ -945,8 +946,8 @@ int kal_process_spawn(const kal_spawn* how,
                       kal_process* out) {
     if (how == nullptr || out == nullptr) return kal_err_invalid;
 
-    const int b = okm::unpack(how->base.h);
-    const int w = okm::unpack(how->work.h);
+    const okm::directory b(how->base.h);
+    const okm::directory w(how->work.h);
     if (b < 0 || w < 0) return kal_err_invalid;
     if (!okm::acceptable(path, path_len)) return kal_err_invalid;
     if (how->grant_count > 0 && how->grants == nullptr) return kal_err_invalid;
@@ -1006,9 +1007,10 @@ int kal_process_spawn(const kal_spawn* how,
     constexpr kal_uintptr max_grants = 64;
     if (how->grant_count > max_grants) return kal_err_invalid;
     okm_long granted[max_grants];
+    okm::directory grant[max_grants];
     for (kal_uintptr i = 0; i < how->grant_count; ++i) {
         const kal_preopen& g = how->grants[i];
-        const int fd = okm::unpack(g.dir.h);
+        const int fd = grant[i].open(g.dir.h);
         if (fd < 0) return kal_err_invalid;
         if (g.len > okm::max_name || (g.len > 0 && g.name == nullptr)) return kal_err_invalid;
         for (kal_uintptr c = 0; c < g.len; ++c)
@@ -1440,7 +1442,10 @@ bool arm_one(int signo) {
 
 }  // namespace
 
+// NEVER IN ANOTHER'S PROCESS (0.25.7): how a request to end is treated is that program's,
+// and taking it over would leave the program running after it was asked to end.
 const kal_u32* kal_process_stop_requested(void) {
+    if (okm::lent()) return nullptr;
 #if defined(__aarch64__)
     // THREE STATES AND NOT TWO: not yet tried, armed, refused. A second
     // caller must be told what the first found rather than arming again --- and
@@ -1717,9 +1722,11 @@ kal_uintptr okm_process_props(void) { return (units_observable() ? KAL_PROCESS_P
   // --- asking what an implementation can do must not install a disposition ---
   // so this claims the position until an installation has actually been refused,
   // and stops claiming it afterwards.
-  | (__atomic_load_n(&g_stop_armed, __ATOMIC_ACQUIRE) == -1
+  | (okm::lent() || __atomic_load_n(&g_stop_armed, __ATOMIC_ACQUIRE) == -1
         ? 0u : KAL_PROCESS_PROP_STOP_REQUESTED)
 #endif
+  // 0.25.7 (openkal 0.27.5): whether this process is another's, whose arrangement is kept.
+  | (okm::lent() ? KAL_PROCESS_PROP_LENT : 0u)
   ; }
 
 }

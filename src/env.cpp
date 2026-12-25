@@ -1,4 +1,5 @@
 #include "sys.h"
+#include "lent.h"
 #include <openkal/env.h>
 
 namespace okm { int resource_preference(); }
@@ -46,6 +47,14 @@ void ensure_recorded() {
     if (_NSGetArgc == nullptr || _NSGetArgv == nullptr || _NSGetEnviron == nullptr) return;
     record(*_NSGetArgc(), *_NSGetArgv(), *_NSGetEnviron());
 }
+
+// THE VECTOR AS IT IS, IN ANOTHER'S PROCESS (0.25.7): the program changes its named values
+// through its C library, which moves the vector when it grows, and an image it opened
+// afterwards --- or asked of again --- is told what they are then.
+char** environment() {
+    ensure_recorded();
+    return lent() && _NSGetEnviron != nullptr ? *_NSGetEnviron() : g_envp;
+}
 }  // namespace okm
 
 namespace {
@@ -86,7 +95,11 @@ namespace {
 // `execve', so a program started from here would begin with SIGPIPE ignored and
 // a shell it runs could not undo it. `kal_process_spawn' gives the default back
 // to the program it starts when the ignore was made here (process.cpp).
+//
+// IN ANOTHER'S PROCESS IT IS NOT DONE (0.25.7): how the signal is treated is that
+// program's, and each write sees to its own (lent.cpp).
 void ignore_sigpipe() {
+    if (okm::lent()) return;
     struct { void (*handler)(int); void* tramp; unsigned int mask; int flags; } act{};
     struct { void (*handler)(int); unsigned int mask; int flags; } old{};
     if (okm::failed(okm::sys(46 /* sigaction */, 13 /* SIGPIPE */, 0, reinterpret_cast<okm_long>(&old))))
@@ -188,8 +201,7 @@ kal_intptr kal_env_arg(kal_uintptr index, char* out, kal_uintptr cap) {
 kal_intptr kal_env_var(const char* name, kal_uintptr name_len,
                        char* out, kal_uintptr cap) {
     if (name == nullptr) return -kal_err_invalid;
-    okm::ensure_recorded();
-    for (char** e = okm::g_envp; e && *e; ++e) {
+    for (char** e = okm::environment(); e && *e; ++e) {
         const char* entry = *e;
         kal_uintptr i = 0;
         while (i < name_len && entry[i] != '\0' && entry[i] == name[i]) ++i;
@@ -203,17 +215,15 @@ kal_intptr kal_env_var(const char* name, kal_uintptr name_len,
 }
 
 kal_uintptr kal_env_var_count(void) {
-    okm::ensure_recorded();
-    kal_uintptr n = 0; for (char** e = okm::g_envp; e && *e; ++e) ++n; return n;
+    kal_uintptr n = 0; for (char** e = okm::environment(); e && *e; ++e) ++n; return n;
 }
 
 // The NAME at a position. The value is then obtained by kal_env_var: an
 // operation answering both needs two buffers, two capacities and two lengths,
 // and its second half is kal_env_var written again.
 kal_intptr kal_env_var_at(kal_uintptr index, char* out, kal_uintptr cap) {
-    okm::ensure_recorded();
     kal_uintptr n = 0;
-    for (char** e = okm::g_envp; e && *e; ++e, ++n) {
+    for (char** e = okm::environment(); e && *e; ++e, ++n) {
         if (n != index) continue;
         const char* entry = *e;
         kal_uintptr i = 0; while (entry[i] != '\0' && entry[i] != '=') ++i;
@@ -277,8 +287,7 @@ int resource_preference() {
     v = 0;
     constexpr char key[] = "KAL_RESOURCES=";
     constexpr okm_uptr key_len = sizeof key - 1;
-    ensure_recorded();
-    for (char** e = okm::g_envp; e && *e; ++e) {
+    for (char** e = okm::environment(); e && *e; ++e) {
         okm_uptr i = 0;
         while (i < key_len && (*e)[i] == key[i]) ++i;
         if (i != key_len) continue;

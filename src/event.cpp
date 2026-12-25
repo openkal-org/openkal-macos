@@ -29,6 +29,7 @@
 #include "sys.h"
 #include "handle.h"
 #include "internal.h"
+#include "lent.h"
 #include <openkal/event.h>
 #include <openkal/conn.h>
 #include <openkal/process.h>
@@ -177,6 +178,7 @@ void perform(queue* q, op& o, okm_uptr room) {
             // The room reported now; the rest at the next report (clause 7.4: the whole buffer, or
             // the condition that prevented it). A file, unbounded, is written whole.
             okm_long r = 0;
+            const okm::quietly without_signal(o.ident);
             while (o.moved < o.len) {
                 const kal_uintptr want = o.len - o.moved;
                 const kal_uintptr n = want < room ? want : room;
