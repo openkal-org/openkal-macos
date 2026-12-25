@@ -16,6 +16,9 @@ A program of this system that uses a library written above openkal states so by 
 - **Named values** are those the program has when one is asked for.
 - **Not claimed:** requests to end, samples and touches, the report of a fault.
 
+Whether a lock would be granted is answered without taking it (`KAL_LOCK_ASK`, `KAL_FS_PROP_LOCK_ASK`), by the
+kernel's own question (`F_OFD_GETLK`).
+
 A program started in `/` is given that directory once: it was given it twice under one name, and names are distinct.
 
 ## What 0.25.4 corrects (openkal 0.27.4)

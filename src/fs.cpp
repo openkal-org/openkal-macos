@@ -205,7 +205,7 @@ kal_uintptr volume_props(int fd) {
     // by name below.
     const kal_uintptr conservative =
         KAL_FS_PROP_MODIFIED_TIME | KAL_FS_PROP_ATOMIC_RENAME
-        | KAL_FS_PROP_LOCKS | KAL_FS_PROP_CAPACITY;
+        | KAL_FS_PROP_LOCKS | KAL_FS_PROP_LOCK_ASK | KAL_FS_PROP_CAPACITY;
     // A NAME HELD OPEN IS REMOVED AT ONCE (0.17, clause 7.14) on the formats
     // whose names this kernel keeps: `unlink' drops the entry and the file
     // lives on until its last descriptor closes. A network volume's client
@@ -827,10 +827,25 @@ static int lock_range(kal_file f, kal_u64 start, kal_u64 len,
     return okm::translate(r);
 }
 
+// Whether the lock would be granted now, and nothing is taken (openkal 0.27.5): the kernel has the question.
+static int lock_asked(kal_file f, kal_u64 start, kal_u64 len, short type) {
+    const int fd = okm::unpack(f.h);
+    if (fd < 0) return kal_err_invalid;
+    okm::kflock fl{};
+    fl.l_start  = static_cast<okm_i64>(start);
+    fl.l_len    = static_cast<okm_i64>(len);
+    fl.l_type   = type;
+    fl.l_whence = okm::seek_set;
+    const okm_long r = okm::sys(okm::nr_fcntl, fd, okm::f_ofd_getlk, reinterpret_cast<okm_long>(&fl));
+    if (okm::failed(r)) return okm::translate(r);
+    return fl.l_type == okm::lock_unlock ? kal_ok : kal_err_again;
+}
+
 int kal_fs_lock(kal_file f, kal_u64 start, kal_u64 len, kal_uintptr mode) {
     const bool shared    = (mode & KAL_LOCK_SHARED)    != 0;
     const bool exclusive = (mode & KAL_LOCK_EXCLUSIVE) != 0;
     if (shared == exclusive) return kal_err_invalid;
+    if (mode & KAL_LOCK_ASK) return mode & KAL_LOCK_WAIT ? kal_err_invalid : lock_asked(f, start, len, shared ? okm::lock_read : okm::lock_write);
     return lock_range(f, start, len,
                       shared ? okm::lock_read : okm::lock_write,
                       (mode & KAL_LOCK_WAIT) != 0);
