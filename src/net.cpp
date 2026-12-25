@@ -85,8 +85,6 @@ int at_name(kal_dir base, const char* name, kal_uintptr len, bool listen, kal_ui
     if (!okm::failed(r) && listen) r = okm::sys(okm::nr_listen, fd, 128);
     if (okm::failed(r)) {
         okm::sys(okm::nr_close, fd);
-        if (listen && r == -48 /* EADDRINUSE */) return kal_err_exists;
-        if (!listen && (r == -2 /* ENOENT */ || r == -61 /* ECONNREFUSED */)) return kal_err_not_found;
         return okm::translate(r);
     }
     out = okm::pack(static_cast<int>(fd));
@@ -168,7 +166,7 @@ int okm_net_listen(const kal_endpoint* local, kal_listener* out) {
                                     static_cast<okm_long>(len));
         okm::failed(r)) {
         okm::sys(okm::nr_close, fd);
-        return okm::translate(r);
+        return okm::bind_error(r);
     }
 
     // The backlog the kernel is asked for. A number rather than a name, because

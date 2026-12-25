@@ -51,7 +51,7 @@ int kal_datagram_open(const kal_endpoint* local, kal_datagram* out) {
                                         static_cast<okm_long>(len));
             okm::failed(r)) {
             okm::sys(okm::nr_close, fd);
-            return okm::translate(r);
+            return okm::bind_error(r);
         }
     }
 

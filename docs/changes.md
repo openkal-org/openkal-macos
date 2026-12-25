@@ -25,6 +25,11 @@ A program started in `/` is given that directory once: it was given it twice und
 Corrected: an attenuation gives its place back when the last handle of its tree is released (`src/rights.cpp`). The
 table has 64, and the 65th attenuation in the life of a program was refused with `kal_err_no_memory`.
 
+Corrected: what is wrong with an endpoint is told apart (`src/sys.h`, `src/endpoint.h`), for a connection and a datagram
+alike: one that is taken is `kal_err_exists`, a connection to where nothing listens `kal_err_not_found`, an address this
+machine does not have `kal_err_invalid`, a family it does not have `kal_err_not_supported`. Each was `kal_err_io`; a name
+in a directory was told apart already.
+
 ## What 0.25.4 corrects (openkal 0.27.4)
 
 `kal_env_image` answers the name the program was started by, its links followed, where the program's file has
