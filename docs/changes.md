@@ -2,6 +2,15 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.25.6 corrects (openkal 0.27.4)
+
+**A confined start in a program with a graphics device.** The duplicate compiled the sandbox's rules
+(`sandbox_init_with_parameters`). The compiler writes to the system's log, whose records such a program keeps in memory
+a duplicate does not receive: the duplicate was ended by a signal at every start, and `kal_process_wait` reported that
+end as the program's. The rules are now compiled before the duplication (`src/sandbox.cpp`), and the duplicate makes one
+kernel call. Rules the system refuses are `kal_err_invalid` before anything starts. A confined start no longer performs
+the preparations of this system's `fork`; `kal_space_start` does as before.
+
 ## What 0.25.4 corrects (openkal 0.27.4)
 
 `kal_env_image` answers the name the program was started by, its links followed, where the program's file has

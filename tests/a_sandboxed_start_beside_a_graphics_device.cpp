@@ -1,11 +1,10 @@
 // A program that draws and runs threads starts another in this system's
 // sandbox, again and again: the start happens, and the started program runs.
 //
-// WHY THIS PROGRAM AND NOT A SMALL ONE. What a duplicate may call of this
-// system's libraries depends on what the original has loaded and which threads
-// it runs. With a graphics device and threads that allocate, a duplicate that
-// compiled its sandbox's rules was ended by the system before the replacement;
-// the small programs of the other tests never were.
+// WHY THIS PROGRAM AND NOT A SMALL ONE. With a graphics device the system's log
+// keeps its records where a duplicate cannot write, and the compiler of a
+// sandbox's rules writes to the log: a duplicate that compiled them was ended by
+// a signal at every start. The small programs of the other tests never were.
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
