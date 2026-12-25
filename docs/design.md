@@ -42,6 +42,7 @@ OpenKal is the compatible range `^0.24.0`.
 | a unit that keeps its programs | not offered: a background service leaves its group by `setsid`, and there is no other set |
 | a directory kept apart | a clone (`clonefileat`) in the directory of changes, on APFS |
 | names, a network and formats of a program's own | not offered to a program without privilege |
+| which names were changed (0.27.6) | not offered: a clone keeps no account of what became of it |
 
 A clone takes the time of its entries and not of its contents. The directory it was made of and the clone are
 two, so a change made to the first by another program meanwhile is not seen through the second; clause 7.30

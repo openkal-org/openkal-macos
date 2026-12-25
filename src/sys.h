@@ -194,6 +194,8 @@ enum : okm_long {
     nr_getrlimit = 194,
     // openkal 0.13: whether a node may be started
     nr_fchmodat = 467,
+    // openkal 0.27.6: who may use a file, read and given in one call.
+    nr_getattrlistat = 476, nr_setattrlistat = 524,
     // openkal 0.17: a rename that does not replace, a program's information,
     // how one ended, the request reproduced, and a thread's own directory.
     nr_renameatx_np = 488, nr_proc_info = 336, nr_waitid = 173,
@@ -275,7 +277,7 @@ enum : int {
     e_again = 35, e_nomem = 12, e_acces = 13, e_fault = 14, e_busy = 16,
     e_exist = 17, e_xdev = 18, e_nodev = 19, e_notdir = 20, e_isdir = 21,
     e_inval = 22, e_nfile = 23, e_mfile = 24, e_notty = 25, e_fbig = 27,
-    e_nospc = 28, e_spipe = 29, e_rofs = 30, e_pipe = 32, e_range = 34,
+    e_nospc = 28, e_spipe = 29, e_nxio = 6, e_inprogress = 36, e_prototype = 41, e_rofs = 30, e_pipe = 32, e_range = 34,
     e_nametoolong = 63, e_nosys = 78, e_notempty = 66, e_loop = 62,
     // A file this machine cannot start: built for another processor, or not
     // an image this loader reads.
@@ -318,6 +320,11 @@ enum : okm_long {
     ctl_hw = 6, hw_ncpu = 3,
     o_creat = 0x0200, o_excl = 0x0800, o_trunc = 0x0400, o_append = 0x0008,
     o_directory = 0x100000, o_cloexec = 0x1000000, o_nofollow = 0x0100,
+    o_nonblock = 0x0004,
+    // No part of the name is a link (macOS 11); not to be asked for beside o_nofollow.
+    o_nofollow_any = 0x20000000,
+    f_getfl = 3, f_setfl = 4,
+    rename_excl = 0x4,                      // RENAME_EXCL: a rename that replaces nothing
     at_fdcwd = -2, at_removedir = 0x0080, at_symlink_nofollow = 0x0020,
     prot_read = 1, prot_write = 2, prot_exec = 4,
     map_shared = 1, map_private = 2, map_anon = 0x1000, ms_async = 1,
@@ -535,6 +542,14 @@ inline void copy(void* d, const void* s, okm_uptr n) {
 inline void fill(void* d, unsigned char v, okm_uptr n) {
     auto* a = static_cast<unsigned char*>(d);
     for (okm_uptr i = 0; i < n; ++i) a[i] = v;
+}
+
+// A name of which no part is a link, or -e_loop (openkal 0.27.6, KAL_DIR_NO_RESOLVE).
+inline okm_long openat_unled(okm_long dirfd, const char* path, okm_long flags) {
+    okm_long r;
+    do r = sys(nr_openat, dirfd, reinterpret_cast<okm_long>(path), flags | o_nofollow_any, 0666);
+    while (interrupted(r));
+    return r;
 }
 
 // A name is a single component or a sequence separated by a forward slash. It

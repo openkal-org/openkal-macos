@@ -2,6 +2,28 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.25.9 adds (openkal 0.27.6)
+
+It is built over openkal 0.27.4 and 0.27.5 as well: what 0.27.6 added is declared in `src/interface.h`.
+
+- **Names that lead nowhere** (`KAL_DIR_NO_RESOLVE`): the kernel's `O_NOFOLLOW_ANY`, for an operation it has no such form of
+  upon the directory above the last part, which has to be readable then. A pipe, a socket or a device is not opened.
+  Two operations rest on more than one call, since this kernel follows a link there. A listener is bound to a name nobody can guess
+  and renamed to its own; a connection is taken for one to the name where the directory's time of change is the same before and
+  after (APFS; on HFS+, which records the second alone, it is `kal_err_not_supported`). **A program is not started
+  beneath such a handle**: this kernel starts one by its name and follows a link that has it, which is
+  `kal_err_not_supported`.
+- **Who may use a file that replaces another** (`KAL_RENAME_KEEP_ACCESS`, `src/rename.cpp`): its owner and group, the nine
+  bits of its mode and its access control list, given in one call (`setattrlistat`).
+- **A directory's names** (`kal_event_watch`): the filter of its node (`EVFILT_VNODE`). It says nothing of a file written in place, so
+  `KAL_EVENT_PROP_WATCH_WRITES` is not stated. On a network volume a watch is refused.
+- **A bound upon connecting** (`kal_timeout_conn_open`): a connect that does not block, and `poll`.
+- **How many directories a start gives** (`kal_process_limits`): 64.
+- **Not claimed:** which names were changed in a directory whose changes are kept apart. A clone keeps no account of it.
+
+Corrected: a connector at a name whose listener has as many as it takes waits until there is room, as `timeout.h` describes it. This kernel
+refuses it, and it was told `kal_err_not_found`, as where nobody listens.
+
 ## What 0.25.8 changes
 
 This implementation is built over openkal 0.27.4 as well as over 0.27.5. A build holds one openkal, and a platform names

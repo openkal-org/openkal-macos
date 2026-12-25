@@ -203,7 +203,7 @@ jobs:
         env:
           OPENKAL_CONFORMANCE_SECRET: '1'
         run: |
-          bash .spec/tools/run-conformance.sh openkal-macos . full,optional,secret,foreground,event,unit,apart,send
+          bash .spec/tools/run-conformance.sh openkal-macos . full,optional,secret,foreground,event,unit,apart,send,whole
 
       # THE SAME IN A PROCESS THAT IS ANOTHER'S (openkal 0.27.5, clause 10.2): the statement
       # is one of the link, so it is another program. Optimised, since a compiler that had
@@ -211,7 +211,7 @@ jobs:
       - name: Every interface, in a process that is another's
         env:
           OPENKAL_CONFORMANCE_SECRET: '1'
-        run: bash .spec/tools/run-conformance.sh openkal-macos . full,optional,secret,foreground,event,unit,apart,send,lent --release
+        run: bash .spec/tools/run-conformance.sh openkal-macos . full,optional,secret,foreground,event,unit,apart,send,whole,lent --release
 
       # CLONING THE SPECIFICATION IS NOT THE SAME AS BUILDING AGAINST IT.
       #

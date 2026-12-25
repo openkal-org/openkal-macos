@@ -938,6 +938,13 @@ int kal_process_info(kal_process p, kal_u32 wanted, kal_program_info* out) {
     return kal_ok;
 }
 
+// As many as this start places and the started program takes over (fs.cpp).
+int kal_process_limits(kal_uintptr* grants) {
+    if (grants == nullptr) return kal_err_invalid;
+    *grants = okm::kMaxGrants;
+    return kal_ok;
+}
+
 int kal_process_spawn(const kal_spawn* how,
                       const char* path, kal_uintptr path_len,
                       const char** argv, const kal_uintptr* argv_lens, kal_uintptr argc,
@@ -950,6 +957,9 @@ int kal_process_spawn(const kal_spawn* how,
     const okm::directory w(how->work.h);
     if (b < 0 || w < 0) return kal_err_invalid;
     if (!okm::acceptable(path, path_len)) return kal_err_invalid;
+    // A PROGRAM IS STARTED BY ITS NAME ALONE HERE, and the kernel follows a link that has it: no look before
+    // makes sure of what is started. Beneath a base whose names lead nowhere it is therefore not offered.
+    if (okm::rights::of(b) & okm::rights::unled) return kal_err_not_supported;
     if (how->grant_count > 0 && how->grants == nullptr) return kal_err_invalid;
 
     // A LIFETIME THIS KERNEL CANNOT BIND IS REFUSED BEFORE ANYTHING STARTS.
@@ -1004,7 +1014,7 @@ int kal_process_spawn(const kal_spawn* how,
     // Resolved before the duplication, because a failure after it would leave a
     // duplicate to be reaped and a caller with an error it cannot act upon. A
     // name travels in the environment, which cannot carry a zero byte.
-    constexpr kal_uintptr max_grants = 64;
+    constexpr kal_uintptr max_grants = okm::kMaxGrants;
     if (how->grant_count > max_grants) return kal_err_invalid;
     okm_long granted[max_grants];
     okm::directory grant[max_grants];

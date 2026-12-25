@@ -6,9 +6,7 @@
 #include <openkal/event.h>
 
 namespace okm {
-// openkal.event (0.25.1): a source released completes what is submitted upon it, in every queue.
-void event_forget(int fd, kal_uintptr process_word);
-void event_close(kal_event q);
+void event_close(kal_event q);   // event.cpp
 }
 
 extern "C" {
@@ -17,11 +15,11 @@ void kal_close(kal_handle h) {
     // Before the descriptor goes: an operation a queue holds upon it completes with kal_err_closed
     // (clause 7.24), and the descriptor leaves the queue while it is still this one.
     switch (h.kind) {
-        case KAL_KIND_STREAM_OWNED: okm::event_forget(static_cast<int>(h.h), 0); break;
+        case KAL_KIND_STREAM_OWNED: okm::event_forget(h.kind, h.h, static_cast<int>(h.h)); break;
         case KAL_KIND_FILE: case KAL_KIND_CONN: case KAL_KIND_LISTENER:
-            if (const int fd = okm::unpack(okm::conn_word(h.h)); fd >= 0) okm::event_forget(fd, 0);
+            if (const int fd = okm::unpack(okm::conn_word(h.h)); fd >= 0) okm::event_forget(h.kind, h.h, fd);
             break;
-        case KAL_KIND_PROCESS: okm::event_forget(-1, h.h); break;
+        case KAL_KIND_PROCESS: case KAL_KIND_DIR: okm::event_forget(h.kind, h.h, -1); break;
         default: break;
     }
     okm_release(h);
