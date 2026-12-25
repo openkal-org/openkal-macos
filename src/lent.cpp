@@ -11,35 +11,81 @@ namespace okm {
 //
 // THE MARK IS THE PROGRAM'S TOO, for a description is shared by every descriptor of it: the
 // program's standard output among them, whose own writes shall raise the signal as they did.
-// So a description is marked for the length of a write and unmarked after it. Two descriptors
-// may be of one description and nothing here can tell, so what was marked is unmarked when no
-// write of this implementation is in progress, and not by the first that ends; one already
-// marked, by the program or by a write that has not ended, is left as it is.
+// So the write that finds a description unmarked marks it, and takes the mark off when it
+// ends. One already marked, by the program or by a write that has not ended, is left as it is.
+//
+// WHERE ANOTHER WRITE TO THE SAME PIPE OR SOCKET IS STILL IN PROGRESS, the mark is left to
+// that one, with a descriptor of its own to take it off by: the program may close the one it
+// wrote to as soon as that write returns. What the descriptor holds open is held by the other
+// write as well, so no reader waits longer for an end.
 namespace {
 constexpr okm_long f_setnosigpipe = 73, f_getnosigpipe = 74;
-constexpr int kMarked = 1024;       // one more stays marked, which ends no program
 volatile int g_lock = 0;
-int g_writes = 0, g_marked_count = 0;
-int g_marked[kMarked];
+quietly* g_writes = nullptr;        // those in progress, each on its context's stack
 struct held {
     held()  { while (__atomic_exchange_n(&g_lock, 1, __ATOMIC_ACQUIRE)) relax(); }
     ~held() { __atomic_store_n(&g_lock, 0, __ATOMIC_RELEASE); }
 };
+
+// What a descriptor is of. A pipe, a file and a socket of this machine have a number in their
+// record; a socket of a network has none there, and the kernel's record of the descriptor
+// (`proc_info', PROC_PIDFDSOCKETINFO) names it.
+struct node {
+    okm_u64 volume = 0, number = 0;
+    bool operator==(const node&) const = default;
+};
+node node_of(okm_long fd) {
+    kstat64 st{};
+    if (failed(sys(nr_fstat64, fd, reinterpret_cast<okm_long>(&st)))) return {};
+    if (st.ino != 0) return { okm_u64{ stat_mode(st) & s_ifmt } << 32 | st.dev, st.ino };
+    constexpr okm_long before_the_name = 24 + 136;      // `proc_fileinfo', `vinfo_stat'
+    alignas(8) unsigned char record[1024];
+    const okm_long r = sys(nr_proc_info, 3 /* PROC_INFO_CALL_PIDFDINFO */, sys(nr_getpid), 3 /* PROC_PIDFDSOCKETINFO */,
+                           fd, reinterpret_cast<okm_long>(record), sizeof record);
+    if (failed(r) || r < before_the_name + 8) return {};
+    return { 0, *reinterpret_cast<const okm_u64*>(record + before_the_name) };
+}
+bool same_node(okm_long a, okm_long b) {
+    if (a == b) return true;
+    const node n = node_of(a);
+    return n.number != 0 && n == node_of(b);
+}
 }  // namespace
 
-quietly::quietly(okm_long fd) {
+quietly::quietly(okm_long fd) : fd_(fd) {
     if (!lent()) return;
     const held h;
-    ++g_writes;
-    if (sys(nr_fcntl, fd, f_getnosigpipe, 0) != 0) return;    // marked already, or no descriptor
-    if (!failed(sys(nr_fcntl, fd, f_setnosigpipe, 1)) && g_marked_count < kMarked) g_marked[g_marked_count++] = static_cast<int>(fd);
+    next_ = g_writes;
+    g_writes = this;
+    if (sys(nr_fcntl, fd, f_getnosigpipe, 0) == 0) marked_ = !failed(sys(nr_fcntl, fd, f_setnosigpipe, 1));
 }
 
 quietly::~quietly() {
     if (!lent()) return;
     const held h;
-    if (--g_writes != 0) return;
-    while (g_marked_count > 0) sys(nr_fcntl, g_marked[--g_marked_count], f_setnosigpipe, 0);
+    quietly** at = &g_writes;
+    while (*at != this) at = &(*at)->next_;
+    *at = next_;
+    if (marked_) unmark(fd_, false);
+    for (const int fd : left_) if (fd >= 0) unmark(fd, true);
+}
+
+// One that marked its own description is on another than this, which was marked before it.
+void quietly::unmark(okm_long fd, bool a_descriptor_of_ours) {
+    for (quietly* w = g_writes; w != nullptr; w = w->next_)
+        if (!w->marked_ && same_node(w->fd_, fd) && w->take(fd, a_descriptor_of_ours)) return;
+    sys(nr_fcntl, fd, f_setnosigpipe, 0);
+    if (a_descriptor_of_ours) sys(nr_close, fd);
+}
+
+bool quietly::take(okm_long fd, bool a_descriptor_of_ours) {
+    int* free = nullptr;
+    for (int& l : left_) if (l < 0) free = &l;
+    if (free == nullptr) return false;
+    const okm_long r = a_descriptor_of_ours ? fd : sys(nr_fcntl, fd, f_dupfd_cloexec, 3);
+    if (failed(r)) return false;
+    *free = static_cast<int>(r);
+    return true;
 }
 
 }  // namespace okm

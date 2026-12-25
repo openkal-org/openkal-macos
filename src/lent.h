@@ -26,6 +26,15 @@ public:
     ~quietly();
     quietly(const quietly&) = delete;
     quietly& operator=(const quietly&) = delete;
+
+private:
+    static void unmark(okm_long fd, bool a_descriptor_of_ours);
+    bool take(okm_long fd, bool a_descriptor_of_ours);
+
+    okm_long fd_;
+    bool     marked_ = false;                   // the mark on its description is its own
+    int      left_[4] = { -1, -1, -1, -1 };     // descriptions whose mark others left to it
+    quietly* next_ = nullptr;
 };
 
 // THE TWO DIRECTORIES OF ANOTHER'S PROCESS ARE NAMED AND NOT HELD. The one the program works

@@ -6,7 +6,8 @@
 //      handlers;
 //   2. a write that nobody reads is reported, by eight contexts at once and by descriptors of
 //      one description, and no SIGPIPE reaches the program; the program's own write raises it
-//      as before, for the mark a write made on the description is taken off it again;
+//      as before, for the mark a write made on the description is taken off it again, whatever
+//      other writes are in progress and whichever descriptor was closed meanwhile;
 //   3. the first directory is the one the program works in, and the second its root,
 //      whenever a name beneath them is used; neither is held;
 //   4. the named values are those the program has now;
@@ -23,6 +24,9 @@
 #include <thread>
 #include <vector>
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 import openkal.macros;
@@ -201,6 +205,66 @@ UTest a_write_nobody_reads{"a_write_nobody_reads_is_reported", [] {
         ::close(p[1]);
         expect(moved != 0 && moved < static_cast<kal_intptr>(much.size())) << "the bytes it moved, or the condition" << moved;
         expect(eq(g_signals.load(), 0)) << "and no signal";
+    }
+    {   // A write that lasts holds no mark but its own.
+        int p[2];
+        expect(private_pipe(p) == 0) << "a pipe";
+        const unread other;
+        const int spare = ::dup(other.fd);
+        g_signals = 0;
+        std::vector<char> much(1 << 20, 'x');
+        kal_intptr moved = 0;
+        std::thread writer([&] { moved = kal_stream_write(kal_stream{ static_cast<kal_uintptr>(p[1]) }, much.data(), much.size()); });
+        while (::fcntl(p[1], F_GETNOSIGPIPE) != 1) std::this_thread::yield();
+        expect(kal_stream_write(other.stream(), "x", 1) < 0) << "a write elsewhere, while it lasts";
+        expect(eq(::fcntl(spare, F_GETNOSIGPIPE), 0)) << "leaves its description as it was";
+        ::close(spare);
+        // One pipe by two descriptors: the first to end leaves the mark to the other, and its descriptor is closed at once.
+        const int second = ::dup(p[1]);
+        kal_intptr also = 0;
+        std::thread beside([&] {
+            also = kal_stream_write(kal_stream{ static_cast<kal_uintptr>(second) }, much.data(), much.size());
+            ::close(second);
+        });
+        char some[65536];
+        for (std::size_t read = 0; read < much.size() + much.size() / 2; ) {
+            const ssize_t n = ::read(p[0], some, sizeof some);
+            if (n <= 0) break;
+            read += static_cast<std::size_t>(n);
+        }
+        ::close(p[0]);
+        writer.join(); beside.join();
+        expect(moved != 0 && also != 0) << "both ended" << moved << also;
+        expect(eq(g_signals.load(), 0)) << "no signal, whichever of the two was left";
+        expect(eq(::fcntl(p[1], F_GETNOSIGPIPE), 0)) << "and the description is as it was";
+        ::close(p[1]);
+    }
+    {   // Two sockets of a network, which have no number in their record: one's mark is not the other's.
+        const int listening = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in at{}; at.sin_family = AF_INET; at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t size = sizeof at;
+        const bool ready = ::bind(listening, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0 && ::listen(listening, 4) == 0
+                           && ::getsockname(listening, reinterpret_cast<sockaddr*>(&at), &size) == 0;
+        expect(ready) << "a listener";
+        int near[2], far[2];
+        for (int i = 0; i < 2; ++i) {
+            near[i] = ::socket(AF_INET, SOCK_STREAM, 0);
+            expect(::connect(near[i], reinterpret_cast<sockaddr*>(&at), sizeof at) == 0) << "a connection";
+            far[i] = ::accept(listening, nullptr, nullptr);
+        }
+        const int marked = 1;
+        ::setsockopt(near[0], SOL_SOCKET, SO_NOSIGPIPE, &marked, sizeof marked);    // the program's own mark
+        std::vector<char> much(8 << 20, 'x');
+        std::thread writer([&] { (void)kal_stream_write(kal_stream{ static_cast<kal_uintptr>(near[0]) }, much.data(), much.size()); });
+        pollfd full{ near[0], POLLOUT, 0 };
+        while (::poll(&full, 1, 0) == 1) std::this_thread::yield();
+        expect(kal_stream_write(kal_stream{ static_cast<kal_uintptr>(near[1]) }, "x", 1) == 1) << "written beside it";
+        expect(eq(::fcntl(near[1], F_GETNOSIGPIPE), 0)) << "as it was";
+        ::close(far[0]);
+        writer.join();
+        expect(eq(::fcntl(near[0], F_GETNOSIGPIPE), 1)) << "the program's own mark stays";
+        expect(eq(g_signals.load(), 0)) << "and no signal";
+        for (const int fd : { near[0], near[1], far[1], listening }) ::close(fd);
     }
     ::sigaction(SIGPIPE, &was, nullptr);
     expect(before == now()) << "every signal is treated as before";

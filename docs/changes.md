@@ -10,7 +10,7 @@ A program of this system that uses a library written above openkal states so by 
 
 - **Signals.** `SIGPIPE` and the faults keep the treatment they have. This system sends the signal of a write that
   nobody reads to the process and not to the writing context, so the open description is marked for the length of the
-  write (`F_SETNOSIGPIPE`, `src/lent.cpp`) and unmarked after it.
+  write (`F_SETNOSIGPIPE`, `src/lent.cpp`) and unmarked after it, by the last of the writes to one pipe or socket.
 - **Directories.** The first is the one the program works in and the second its root, whenever a name beneath them is
   used. Neither is held. What a starter granted is not taken over.
 - **Named values** are those the program has when one is asked for.
