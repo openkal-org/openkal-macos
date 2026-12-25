@@ -6,7 +6,8 @@ Newest first, as the README kept them before it was shortened; the README states
 
 A program of this system that uses a library written above openkal states so by defining
 `openkal_process_lent` (openkal 0.27.5, clause 10.2), and the process stays as it arranged it (`src/lent.h`,
-`KAL_PROCESS_PROP_LENT`). A program that states nothing is as before.
+`KAL_PROCESS_PROP_LENT`). A program that states nothing is as before, and so is one that defines `openkal_process_own`:
+the program's own word stands over that of what it is composed with.
 
 - **Signals.** `SIGPIPE` and the faults keep the treatment they have. This system sends the signal of a write that
   nobody reads to the process and not to the writing context, so the open description is marked for the length of the
@@ -20,6 +21,9 @@ Whether a lock would be granted is answered without taking it (`KAL_LOCK_ASK`, `
 kernel's own question (`F_OFD_GETLK`).
 
 A program started in `/` is given that directory once: it was given it twice under one name, and names are distinct.
+
+Corrected: an attenuation gives its place back when the last handle of its tree is released (`src/rights.cpp`). The
+table has 64, and the 65th attenuation in the life of a program was refused with `kal_err_no_memory`.
 
 ## What 0.25.4 corrects (openkal 0.27.4)
 
