@@ -2,6 +2,13 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.25.8 changes
+
+This implementation is built over openkal 0.27.4 as well as over 0.27.5. A build holds one openkal, and a platform names
+it for every package; 0.25.7 asked for 0.27.5, so a build program that uses this package beside a target of a platform
+that names 0.27.4 held a second openkal, which mcpp up to 2026.12.24.1 refuses. What 0.27.5 added is answered over either
+(`src/interface.h`).
+
 ## What 0.25.7 adds (openkal 0.27.5)
 
 A program of this system that uses a library written above openkal states so by defining
