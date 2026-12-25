@@ -384,11 +384,11 @@ UTest a_connect_waits_for_the_bound_and_no_longer{"a_connect_waits_for_the_bound
     const int t = ::socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in a{};
     a.sin_family = AF_INET;
-    a.sin_addr.s_addr = ::htonl(INADDR_LOOPBACK);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     socklen_t n = sizeof a;
     expect(fatal(::bind(t, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && ::listen(t, 1) == 0 && ::getsockname(t, reinterpret_cast<sockaddr*>(&a), &n) == 0));
     kal_endpoint to{};
-    to.addr[0] = 127; to.addr[3] = 1; to.addr_len = 4; to.port = ::ntohs(a.sin_port);
+    to.addr[0] = 127; to.addr[3] = 1; to.addr_len = 4; to.port = ntohs(a.sin_port);
     const kal_place there{ sizeof(kal_place), kal_dir{}, nullptr, 0, &to };
     expect(fatal(kal_timeout_conn_open(0, &there, kBound, &c) == kal_ok));
     // The connection is one that waits, as any other's.
