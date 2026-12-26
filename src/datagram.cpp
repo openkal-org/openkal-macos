@@ -38,6 +38,9 @@ int kal_datagram_open(const kal_endpoint* local, kal_datagram* out) {
                                  okm::ipproto_udp);
     if (okm::failed(fd)) return okm::translate(fd);
     okm::sys(okm::nr_fcntl, fd, okm::f_setfd, okm::fd_cloexec);
+    // KAL_DGRAM_PROP_BROADCAST: nothing is asked for first.
+    const int on = 1;
+    okm::sys(okm::nr_setsockopt, fd, okm::sol_socket, okm::so_broadcast, reinterpret_cast<okm_long>(&on), sizeof on);
 
     if (local != nullptr) {
         okm::ksockaddr_storage ss{};
@@ -142,10 +145,6 @@ kal_intptr kal_datagram_recv_from(kal_datagram d, void* buf, kal_uintptr len,
 
 void okm_datagram_close(kal_datagram d) { okm::release(d.h); }
 
-// Broadcast is not claimed. The kernel provides it only after SO_BROADCAST has
-// been set, and this interface has no operation that would set it; a word
-// claiming a facility no operation reaches is the disagreement clause 6.2 exists
-// to prevent.
-kal_uintptr okm_datagram_props(void) { return KAL_DGRAM_PROP_IPV6; }
+kal_uintptr okm_datagram_props(void) { return KAL_DGRAM_PROP_IPV6 | KAL_DGRAM_PROP_BROADCAST; }
 
 }  // extern "C"

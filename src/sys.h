@@ -239,7 +239,7 @@ enum : okm_long {
     af_inet = 2, af_inet6 = 30,
     sock_stream = 1, sock_dgram = 2,
     ipproto_tcp = 6, ipproto_udp = 17,
-    sol_socket = 0xffff, so_reuseaddr = 0x0004,
+    sol_socket = 0xffff, so_reuseaddr = 0x0004, so_broadcast = 0x0020,
     f_setfd = 2, fd_cloexec = 1,
     poll_in = 0x0001, poll_out = 0x0004,
     wnohang = 1,
