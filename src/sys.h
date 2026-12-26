@@ -191,7 +191,7 @@ enum : okm_long {
     nr_mkdirat = 475,
     // The descriptor limit, read when the descriptors a process holds cannot be
     // listed (src/process.cpp). This kernel has no `close_range'.
-    nr_getrlimit = 194,
+    nr_getrlimit = 194, nr_setrlimit = 195,
     // openkal 0.13: whether a node may be started
     nr_fchmodat = 467,
     // openkal 0.27.6: who may use a file, read and given in one call.
@@ -367,7 +367,8 @@ inline int translate(okm_long r) {
         case e_badf: case e_inval: case e_fault: case e_nametoolong:
         case e_loop: case e_spipe:                       return 1;  // invalid
         case e_again:                                    return 2;  // again
-        case e_nomem:                                    return 4;  // no memory
+        // e_mfile, e_nfile: no room for one more descriptor. The device it was for has nothing wrong with it.
+        case e_nomem: case e_mfile: case e_nfile:        return 4;  // no memory
         // e_2big: a start whose arguments and environment exceed ARG_MAX
         // (openkal 0.26, clause 7.6).
         case e_nospc: case e_fbig: case e_dquot: case e_2big: return 5;  // no space

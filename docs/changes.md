@@ -26,6 +26,10 @@ It is built over openkal 0.27.4 and 0.27.5 as well: what 0.27.6 added is declare
 Corrected: a connector at a name whose listener has as many as it takes waits until there is room, as `timeout.h` describes it. This kernel
 refuses it, and it was told `kal_err_not_found`, as where nobody listens.
 
+Corrected: a program may have as many descriptors as its user may, up to 10,240, and not the 256 a shell begins it with; what it
+starts is begun with those. One more than there is room for is `kal_err_no_memory`; it was a failure of the device. A program
+limits, or asks the use of, 4,096 units (64 before).
+
 ## What 0.25.8 changes
 
 This implementation is built over openkal 0.27.4 as well as over 0.27.5. A build holds one openkal, and a platform names
