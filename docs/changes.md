@@ -15,6 +15,8 @@ It is built over openkal 0.27.4 and 0.27.5 as well: what 0.27.6 added is declare
   `kal_err_not_supported`.
 - **Who may use a file that replaces another** (`KAL_RENAME_KEEP_ACCESS`, `src/rename.cpp`): its owner and group, the nine
   bits of its mode and its access control list, given in one call (`setattrlistat`).
+- **Whether a node may be written** (`kal_fs_set_writable_at`): the owner's bit of its mode, and all three of a directory's;
+  nobody's where it may not be.
 - **A directory's names** (`kal_event_watch`): the filter of its node (`EVFILT_VNODE`). It says nothing of a file written in place, so
   `KAL_EVENT_PROP_WATCH_WRITES` is not stated. On a network volume a watch is refused.
 - **A bound upon connecting** (`kal_timeout_conn_open`): a connect that does not block, and `poll`.

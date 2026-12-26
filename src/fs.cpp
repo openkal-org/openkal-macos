@@ -229,7 +229,7 @@ kal_uintptr volume_props(int fd) {
              | KAL_FS_PROP_RENAME_NO_REPLACE | KAL_FS_PROP_LOCAL_ENDPOINT
              // From 0.27.4: what a flush promises (stream.cpp), and copies that share
              // what does not change (apart.cpp), which the older format has not.
-             | KAL_FS_PROP_DURABLE_FLUSH | KAL_FS_PROP_RENAME_KEEP_ACCESS
+             | KAL_FS_PROP_DURABLE_FLUSH | KAL_FS_PROP_RENAME_KEEP_ACCESS | KAL_FS_PROP_WRITABLE
              | (sf.f_fstypename[0] == 'a' ? KAL_FS_PROP_APART : 0u);
 
     // The automounter's own namespace: links, and no mode of its own.
@@ -786,16 +786,9 @@ int kal_fs_set_modified_at(kal_dir base, const char* name, kal_uintptr len,
     return kal_ok;
 }
 
-// Whether a NAME's node may be started as a program. Version 0.13.
-//
-// Recorded as the mode's execute bits, which is what this system's own tools
-// read to decide the same question. The interface states one property and not
-// a permission: setting it grants every class of caller that may already read
-// the node, and clearing it clears all three classes at once. `kal_fs_props'
-// is asked first, so a volume that stores no mode is refused rather than
-// reporting success and changing nothing.
-int kal_fs_set_executable_at(kal_dir base, const char* name, kal_uintptr len,
-                             int executable) {
+// What a volume records of a NAME's node as bits of its mode: `next' tells the mode from the node's kind and the mode it
+// has, or the refusal, negated. A volume that stores no mode is refused rather than reported as changed.
+static int record_mode(kal_dir base, const char* name, kal_uintptr len, bool on, int (*next)(int kind, int mode, bool on)) {
     const okm::directory b(base.h);
     if (b < 0 || !okm::acceptable(name, len)) return kal_err_invalid;
     okm::terminated t(name, len); if (!t.ok) return kal_err_invalid;
@@ -812,20 +805,38 @@ int kal_fs_set_executable_at(kal_dir base, const char* name, kal_uintptr len,
     okm_long r = okm::failed(l.dir) ? l.dir : okm::sys(okm::nr_fstatat64, l.dir, reinterpret_cast<okm_long>(l.name),
                                                        reinterpret_cast<okm_long>(&st), at);
     if (okm::failed(r)) return refused(r, rights);
-    const int k = kind_of(okm::stat_mode(st));
-    if (k == kal_node_link) return kal_err_permission;
-    if (k == kal_node_directory) return kal_err_is_directory;
-    if (k != kal_node_file) return kal_err_invalid;
-
-    const unsigned mode = okm::stat_mode(st) & 07777u;
-    const unsigned next = executable != 0 ? (mode | ((mode & 0444u) >> 2))
-                                          : (mode & ~0111u);
-    if (next == mode) return kal_ok;
-    r = okm::sys(okm::nr_fchmodat, l.dir, reinterpret_cast<okm_long>(l.name),
-                static_cast<okm_long>(next), at);
+    const int kind = kind_of(okm::stat_mode(st));
+    if (kind == kal_node_link) return kal_err_permission;
+    const int mode = static_cast<int>(okm::stat_mode(st) & 07777u);
+    const int to = next(kind, mode, on);
+    if (to < 0) return -to;
+    if (to == mode) return kal_ok;
+    r = okm::sys(okm::nr_fchmodat, l.dir, reinterpret_cast<okm_long>(l.name), static_cast<okm_long>(to), at);
     if (okm::failed(r)) return okm::translate(r);
     wrote(b, name, len);
     return kal_ok;
+}
+
+// Whether a node may be started as a program. Version 0.13.
+//
+// Recorded as the mode's execute bits, which is what this system's own tools
+// read to decide the same question. The interface states one property and not
+// a permission: setting it grants every class of caller that may already read
+// the node, and clearing it clears all three classes at once.
+int kal_fs_set_executable_at(kal_dir base, const char* name, kal_uintptr len, int executable) {
+    return record_mode(base, name, len, executable != 0, [](int kind, int mode, bool on) {
+        if (kind != kal_node_file) return kind == kal_node_directory ? -kal_err_is_directory : -kal_err_invalid;
+        return on ? mode | ((mode & 0444) >> 2) : mode & ~0111;
+    });
+}
+
+// Whether it may be written, version 0.27.6: by its owner, or by nobody. The owner of a directory looks into it as
+// well, for a name is removed by whoever may write the directory and find names in it, and is found by listing it.
+int kal_fs_set_writable_at(kal_dir base, const char* name, kal_uintptr len, int writable) {
+    return record_mode(base, name, len, writable != 0, [](int kind, int mode, bool on) {
+        if (kind != kal_node_file && kind != kal_node_directory) return -kal_err_invalid;
+        return on ? mode | (kind == kal_node_directory ? 0700 : 0200) : mode & ~0222;
+    });
 }
 
 // --- exclusion upon a range of a file ---------------------------------------
