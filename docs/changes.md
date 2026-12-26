@@ -2,11 +2,6 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
-## What 0.25.10 adds (openkal 0.27.7)
-
-A message to an IPv4 broadcast address is sent to every host of the link (`KAL_DGRAM_PROP_BROADCAST`): `SO_BROADCAST` is set
-when a datagram endpoint is opened. It is built over openkal 0.27.4 to 0.27.6 as well, which have the position.
-
 ## What 0.25.9 adds (openkal 0.27.6)
 
 It is built over openkal 0.27.4 and 0.27.5 as well: what 0.27.6 added is declared in `src/interface.h`.
@@ -34,6 +29,7 @@ refuses it, and it was told `kal_err_not_found`, as where nobody listens.
 Corrected: a program may have as many descriptors as its user may, up to 10,240, and not the 256 a shell begins it with; what it
 starts is begun with those. One more than there is room for is `kal_err_no_memory`; it was a failure of the device. A program
 limits, or asks the use of, 4,096 units (64 before).
+- **A message to every host of a link** (`KAL_DGRAM_PROP_BROADCAST`): `SO_BROADCAST` is set when a datagram endpoint is opened.
 
 ## What 0.25.8 changes
 
