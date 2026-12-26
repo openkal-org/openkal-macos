@@ -33,10 +33,6 @@
 #include <openkal/conn.h>
 #include <openkal/types.h>
 
-namespace okm {
-int at_name(kal_dir base, const char* name, kal_uintptr len, bool listen, kal_uintptr& out);   // net.cpp
-}
-
 namespace {
 
 constexpr okm_long nr_recvmsg = 27, nr_sendmsg = 28, nr_socketpair = 135;
@@ -362,7 +358,7 @@ int okm_channel_adopt(kal_stream s, kal_conn* out) {
 // pair's is. A connector's framed messages wait in its socket until it is accepted.
 int okm_channel_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_listener* out) {
     if (out == nullptr) return kal_err_invalid;
-    return okm::at_name(base, name, len, true, out->h);
+    return okm::listen_at(base, name, len, out->h);
 }
 
 int okm_channel_accept(kal_listener l, kal_conn* out) {
@@ -381,10 +377,10 @@ int okm_channel_accept(kal_listener l, kal_conn* out) {
     }
 }
 
-int okm_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_conn* out) {
+int okm_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, okm_u64 ns, kal_conn* out) {
     if (out == nullptr) return kal_err_invalid;
     kal_uintptr h = 0;
-    if (const int rc = okm::at_name(base, name, len, false, h); rc != kal_ok) return rc;
+    if (const int rc = okm::connect_at(base, name, len, ns, h); rc != kal_ok) return rc;
     const int fd = okm::unpack(h);
     if (!prepare(fd)) {
         okm::sys(okm::nr_close, fd);

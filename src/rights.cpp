@@ -370,6 +370,22 @@ void forget(int fd) {
     }
 }
 
+last_part::last_part(int base, okm_u32 rights, char* whole) : dir(base), name(whole) {
+    if (!(rights & unled)) return;
+    okm_uptr cut = 0;
+    for (okm_uptr i = 0; whole[i] != '\0'; ++i) if (whole[i] == '/') cut = i;
+    if (cut == 0) return;
+    whole[cut] = '\0';
+    name = whole + cut + 1;
+    dir = openat_unled(base, whole, okm::o_rdonly | okm::o_directory | okm::o_cloexec);
+    own_ = !failed(dir);
+}
+last_part::~last_part() { if (own_) okm::sys(okm::nr_close, dir); }
+
+int refused(okm_long r, okm_u32 rights) {
+    return r == -okm::e_loop && (rights & unled) ? 6 /* kal_err_permission */ : okm::translate(r);
+}
+
 void note(int fd, char kind, const char* name, okm_uptr len) {
     if (!g_any) return;
     held h;

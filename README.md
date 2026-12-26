@@ -5,10 +5,10 @@ system's C library where a C library above it would define the same name, so one
 
 ```toml
 [dependencies]
-openkal = "^0.27.5"
+openkal = "^0.27.6"
 
 [target.'cfg(os = "macos")'.dependencies]
-openkal-macos = "^0.25.8"
+openkal-macos = "^0.25.9"
 ```
 
 Every interface of openkal is provided, on `arm64` and `x86_64`. By default it borrows the program's runtime; with
@@ -22,6 +22,10 @@ the feature `standalone` it is the whole environment of a program.
 | a flush that outlasts the loss of power | on APFS and HFS+ |
 | a unit listed, paused, limited and ended | a process group |
 | confinement to the granted directories, no network | the system's sandbox |
+| a name that leads nowhere through a link | a file, a directory and a listener; a program is not started by one |
+| who may use a file goes to the one that replaces it | its owner, group, mode and access control list, on APFS and HFS+ |
+| a directory's names watched | yes; a file written in place is not told |
+| which names were changed in a directory kept apart | not offered: a clone keeps no account |
 | a unit that keeps a background service | not offered |
 | names or a network of a program's own | not offered |
 
@@ -33,7 +37,7 @@ What is not offered is not claimed, and a start that asks for it is refused.
 mcpp build
 mcpp test
 git clone https://github.com/openkal-org/openkal .spec
-bash .spec/tools/run-conformance.sh openkal-macos . full,optional,event,unit,apart
+bash .spec/tools/run-conformance.sh openkal-macos . full,optional,event,unit,apart,whole
 ```
 
 [Design notes](docs/design.md) say why it is built as it is, [changes](docs/changes.md) what each version changed.

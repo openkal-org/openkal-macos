@@ -17,6 +17,21 @@ inline constexpr okm_uptr kMessageConn = okm_uptr{1} << 31;
 inline bool message_conn(okm_uptr h) { return (h & kMessageConn) != 0; }
 inline okm_uptr conn_word(okm_uptr h) { return h & ~kMessageConn; }
 
+// The most directories one start gives, and the most a program takes over (process.cpp, fs.cpp).
+inline constexpr kal_uintptr kMaxGrants = 64;
+
+// fs.cpp: the properties of the volume a descriptor is on.
+kal_uintptr volume_props_of(int fd);
+
+// net.cpp: a local socket that listens at a name in a directory, or is connected to whoever listens there, as
+// a packed word. A connect waits at most `ns' (0: as long as it lasts), and answers kal_err_again after it.
+int listen_at(kal_dir base, const char* name, kal_uintptr len, kal_uintptr& out);
+int connect_at(kal_dir base, const char* name, kal_uintptr len, okm_u64 ns, kal_uintptr& out);
+
+// event.cpp: a source released completes what is submitted upon it, in every queue. `fd' is a stream's, a
+// file's, a connection's or a listener's descriptor; for a program and a directory `word' is the handle.
+void event_forget(kal_uintptr kind, kal_uintptr word, int fd);
+
 // process.cpp: how a started program ended, where it has (`ended').
 int child_outcome(okm_long pid, bool block, int* status, int* terminated, bool& ended);
 
@@ -37,11 +52,12 @@ void okm_secret_close(kal_secret_store s);
 void okm_datagram_close(kal_datagram d);
 
 // net.cpp: the stream shape
-int okm_net_connect(const kal_endpoint* to, kal_conn* out);
+// The three that connect wait at most `ns' (0: as long as it lasts), and answer kal_err_again after it.
+int okm_net_connect(const kal_endpoint* to, okm_u64 ns, kal_conn* out);
 int okm_net_listen(const kal_endpoint* local, kal_listener* out);
 int okm_net_accept(kal_listener l, kal_conn* out);
 int okm_net_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_listener* out);
-int okm_net_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_conn* out);
+int okm_net_connect_at(kal_dir base, const char* name, kal_uintptr len, okm_u64 ns, kal_conn* out);
 kal_stream okm_net_stream(kal_conn c);
 int okm_net_peer(kal_conn c, kal_endpoint* out);
 int okm_net_local(kal_conn c, kal_endpoint* out);
@@ -67,13 +83,16 @@ int okm_channel_limits(kal_uintptr* bytes, kal_uintptr* handles);
 int okm_channel_adopt(kal_stream s, kal_conn* out);
 int okm_channel_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_listener* out);
 int okm_channel_accept(kal_listener l, kal_conn* out);
-int okm_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_conn* out);
+int okm_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, okm_u64 ns, kal_conn* out);
 int okm_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count,
                     kal_uintptr room, kal_uintptr* sent);
 int okm_stream_receive(int fd, void* bytes, kal_uintptr room, kal_uintptr* got,
                        kal_handle* handles, kal_uintptr slots, kal_uintptr* count);
 bool okm_is_local_stream(int fd);
 kal_uintptr okm_conn_max_handles(void);
+
+// conn.cpp: kal_conn_open within a bound
+int okm_conn_open(kal_uintptr shape, const kal_place* at, okm_u64 ns, kal_conn* out);
 
 // handle.cpp: kal_close of a handle no queue can hold an operation upon, as one just received is; a queue
 // performs a receive with its lock held (event.cpp)

@@ -2,6 +2,7 @@
 #include "handle.h"
 #include "internal.h"
 #include "endpoint.h"
+#include "interface.h"
 #include <openkal/timeout.h>
 #include <openkal/time.h>
 
@@ -129,6 +130,10 @@ int kal_timeout_accept(kal_listener l, kal_u64 ns, kal_conn* out) {
     if (const int rc = await(fd, static_cast<short>(okm::poll_in), ns); rc != kal_ok)
         return rc;
     return kal_conn_accept(l, out);   // the listener's shape is the connection's
+}
+
+int kal_timeout_conn_open(kal_uintptr shape, const kal_place* at, kal_u64 ns, kal_conn* out) {
+    return okm_conn_open(shape, at, ns, out);
 }
 
 kal_intptr kal_timeout_recv_from(kal_datagram d, void* buf, kal_uintptr len,

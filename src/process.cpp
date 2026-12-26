@@ -9,7 +9,7 @@
 #include <openkal/task.h>
 #include <openkal/time.h>
 
-namespace okm { extern bool g_pipe_ignored_here; }
+namespace okm { extern bool g_pipe_ignored_here; void give_descriptors_back(); }
 
 // A program image that has been started.
 //
@@ -646,15 +646,20 @@ struct limited {
     okm_u64 departed;    // 0.25.2: the time of its programs collected outside it
     okm_u64 reported;    // 0.25.2: the most it was reported to have used
 };
-constexpr int kLimited = 64;
+constexpr int kLimited = 4096;    // a row that was never used is memory nobody touched
 limited g_limited[kLimited];
+int g_limited_top = 0;            // one more than the highest row that was ever used: none beyond it is looked at
 volatile int g_limited_lock = 0;
 int g_supervising = 0;
 void lock_limited() { while (__atomic_exchange_n(&g_limited_lock, 1, __ATOMIC_ACQUIRE)) { } }
 void unlock_limited() { __atomic_store_n(&g_limited_lock, 0, __ATOMIC_RELEASE); }
 limited* row_of(okm_long unit) {
-    for (auto& r : g_limited) if (r.unit == unit) return &r;
+    for (int i = 0; i < g_limited_top; ++i) if (g_limited[i].unit == unit) return &g_limited[i];
     return nullptr;
+}
+limited* free_row() {
+    if (limited* r = row_of(0)) return r;
+    return g_limited_top < kLimited ? &g_limited[g_limited_top++] : nullptr;
 }
 bool holds_a_limit(const limited& r) { return r.unit != 0 && (r.limit != 0 || r.processor != 0) && !r.ended; }
 
@@ -730,10 +735,12 @@ void supervise(void*) {
         okm_u64 worst = 0;
         okm_u64 wait_ns = 500000000ull;
         bool any = false;
-        for (int i = 0; i < kLimited; ++i) {
+        for (int i = 0;; ++i) {
             lock_limited();
-            const limited r = g_limited[i];
+            const bool within = i < g_limited_top;
+            const limited r = within ? g_limited[i] : limited{};
             unlock_limited();
+            if (!within) break;
             if (!holds_a_limit(r)) continue;
             any = true;
             int pids[1024];
@@ -771,7 +778,7 @@ void supervise(void*) {
             __atomic_store_n(&g_supervising, 0, __ATOMIC_RELEASE);
             lock_limited();
             bool again = false;
-            for (const auto& r : g_limited) if (holds_a_limit(r)) again = true;
+            for (int i = 0; i < g_limited_top; ++i) if (holds_a_limit(g_limited[i])) again = true;
             unlock_limited();
             if (!again || __atomic_exchange_n(&g_supervising, 1, __ATOMIC_ACQ_REL)) return;
             continue;
@@ -788,8 +795,8 @@ void supervise(void*) {
 bool ended_by_limit(okm_long pid) {
     bool found = false;
     lock_limited();
-    for (const auto& r : g_limited)
-        for (int k = 0; r.unit && k < r.count && !found; ++k) found = r.killed[k] == pid;
+    for (int i = 0; i < g_limited_top && !found; ++i)
+        for (int k = 0; g_limited[i].unit && k < g_limited[i].count && !found; ++k) found = g_limited[i].killed[k] == pid;
     unlock_limited();
     return found;
 }
@@ -938,6 +945,13 @@ int kal_process_info(kal_process p, kal_u32 wanted, kal_program_info* out) {
     return kal_ok;
 }
 
+// As many as this start places and the started program takes over (fs.cpp).
+int kal_process_limits(kal_uintptr* grants) {
+    if (grants == nullptr) return kal_err_invalid;
+    *grants = okm::kMaxGrants;
+    return kal_ok;
+}
+
 int kal_process_spawn(const kal_spawn* how,
                       const char* path, kal_uintptr path_len,
                       const char** argv, const kal_uintptr* argv_lens, kal_uintptr argc,
@@ -950,6 +964,9 @@ int kal_process_spawn(const kal_spawn* how,
     const okm::directory w(how->work.h);
     if (b < 0 || w < 0) return kal_err_invalid;
     if (!okm::acceptable(path, path_len)) return kal_err_invalid;
+    // A PROGRAM IS STARTED BY ITS NAME ALONE HERE, and the kernel follows a link that has it: no look before
+    // makes sure of what is started. Beneath a base whose names lead nowhere it is therefore not offered.
+    if (okm::rights::of(b) & okm::rights::unled) return kal_err_not_supported;
     if (how->grant_count > 0 && how->grants == nullptr) return kal_err_invalid;
 
     // A LIFETIME THIS KERNEL CANNOT BIND IS REFUSED BEFORE ANYTHING STARTS.
@@ -1004,7 +1021,7 @@ int kal_process_spawn(const kal_spawn* how,
     // Resolved before the duplication, because a failure after it would leave a
     // duplicate to be reaped and a caller with an error it cannot act upon. A
     // name travels in the environment, which cannot carry a zero byte.
-    constexpr kal_uintptr max_grants = 64;
+    constexpr kal_uintptr max_grants = okm::kMaxGrants;
     if (how->grant_count > max_grants) return kal_err_invalid;
     okm_long granted[max_grants];
     okm::directory grant[max_grants];
@@ -1223,6 +1240,8 @@ int kal_process_spawn(const kal_spawn* how,
             for (;;) { }
         }
 
+        // Last: what this image still opened may have had a number above.
+        okm::give_descriptors_back();
         const okm_long why = okm::sys(okm::nr_execve, reinterpret_cast<okm_long>(whole),
                                       reinterpret_cast<okm_long>(args.slots),
                                       reinterpret_cast<okm_long>(envs.slots));
@@ -1571,7 +1590,7 @@ int kal_process_job_usage(kal_job j, kal_job_usage* out) {
     const okm_long unit = static_cast<okm_long>(j.h);
     lock_limited();
     if (row_of(unit) == nullptr)
-        if (limited* r = row_of(0)) *r = limited{ unit, 0, 0, 0, {}, 0, 0, 0 };
+        if (limited* r = free_row()) *r = limited{ unit, 0, 0, 0, {}, 0, 0, 0 };
     unlock_limited();
     okm_u64 memory = 0, time = 0;
     int pids[1024];
@@ -1591,7 +1610,7 @@ int kal_process_job_limit(kal_job j, kal_uintptr kind, kal_u64 value) {
     const okm_long unit = static_cast<okm_long>(j.h);
     lock_limited();
     limited* r = row_of(unit);
-    if (r == nullptr && value != 0) r = row_of(0);
+    if (r == nullptr && value != 0) r = free_row();
     if (r == nullptr) { unlock_limited(); return value == 0 ? kal_ok : kal_err_no_memory; }
     if (r->unit == 0) *r = limited{ unit, 0, 0, 0, {}, 0, 0, 0 };
     if (kind == KAL_JOB_LIMIT_MEMORY) r->limit = value;

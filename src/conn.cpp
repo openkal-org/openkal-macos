@@ -63,12 +63,14 @@ int kal_conn_accept(kal_listener l, kal_conn* out) {
     return okm_net_accept(l, out);
 }
 
-int kal_conn_open(kal_uintptr shape, const kal_place* at, kal_conn* out) {
+int kal_conn_open(kal_uintptr shape, const kal_place* at, kal_conn* out) { return okm_conn_open(shape, at, 0, out); }
+
+int okm_conn_open(kal_uintptr shape, const kal_place* at, okm_u64 ns, kal_conn* out) {
     if (!known_shape(shape) || out == nullptr) return kal_err_invalid;
     switch (place_kind(at)) {
-        case 0: return message_shape(shape) ? marked(okm_channel_connect_at(at->dir, at->name, at->len, out), out->h)
-                                            : okm_net_connect_at(at->dir, at->name, at->len, out);
-        case 1: return shape == 0 ? okm_net_connect(at->endpoint, out) : kal_err_not_supported;
+        case 0: return message_shape(shape) ? marked(okm_channel_connect_at(at->dir, at->name, at->len, ns, out), out->h)
+                                            : okm_net_connect_at(at->dir, at->name, at->len, ns, out);
+        case 1: return shape == 0 ? okm_net_connect(at->endpoint, ns, out) : kal_err_not_supported;
         default: return kal_err_invalid;
     }
 }

@@ -16,6 +16,26 @@ char** g_envp = nullptr;
 // with: a program it starts is given the default back (process.cpp).
 bool   g_pipe_ignored_here = false;
 
+// HOW MANY DESCRIPTORS A PROGRAM MAY HAVE IS NO CONDITION OF THE INTERFACE, so what bounds it is what the system lets
+// this user have and not what a program is begun with: 256 here, for the sake of programs that call `select', which
+// knows no number above 1,024. A program started from here is begun with what this one was, for it may be one of those.
+// `open_max' is as many as this kernel takes for a bound without being asked for more by its administrator.
+namespace {
+struct bound { okm_u64 now, most; };
+bound g_begun_with{};          // of 0: it was left as it is
+}
+void take_descriptors() {
+    bound b{};
+    if (lent() || failed(sys(nr_getrlimit, rlimit_nofile, reinterpret_cast<okm_long>(&b)))) return;
+    const okm_u64 enough = b.most < static_cast<okm_u64>(open_max) ? b.most : static_cast<okm_u64>(open_max);
+    const bound to{ enough, b.most };
+    if (b.now < enough && !failed(sys(nr_setrlimit, rlimit_nofile, reinterpret_cast<okm_long>(&to)))) g_begun_with = b;
+}
+// In an image that is about to be replaced.
+void give_descriptors_back() {
+    if (g_begun_with.now != 0) sys(nr_setrlimit, rlimit_nofile, reinterpret_cast<okm_long>(&g_begun_with));
+}
+
 void record(int argc, char** argv, char** envp) {
     g_argc = argc; g_argv = argv; g_envp = envp;
 }
@@ -112,6 +132,7 @@ void ignore_sigpipe() {
 [[gnu::constructor(101)]] void capture(int argc, char** argv, char** envp) {
     if (okm::g_argv == nullptr) okm::record(argc, argv, envp);
     ignore_sigpipe();
+    okm::take_descriptors();
 }
 }  // namespace
 
