@@ -229,7 +229,7 @@ kal_uintptr volume_props(int fd) {
              | KAL_FS_PROP_RENAME_NO_REPLACE | KAL_FS_PROP_LOCAL_ENDPOINT
              // From 0.27.4: what a flush promises (stream.cpp), and copies that share
              // what does not change (apart.cpp), which the older format has not.
-             | KAL_FS_PROP_DURABLE_FLUSH | KAL_FS_PROP_RENAME_KEEP_ACCESS | KAL_FS_PROP_WRITABLE
+             | KAL_FS_PROP_DURABLE_FLUSH | KAL_FS_PROP_DURABLE_NAMES | KAL_FS_PROP_RENAME_KEEP_ACCESS | KAL_FS_PROP_WRITABLE
              | (sf.f_fstypename[0] == 'a' ? KAL_FS_PROP_APART : 0u);
 
     // The automounter's own namespace: links, and no mode of its own.
@@ -900,6 +900,17 @@ int kal_fs_lock(kal_file f, kal_u64 start, kal_u64 len, kal_uintptr mode) {
 
 int kal_fs_unlock(kal_file f, kal_u64 start, kal_u64 len) {
     return lock_range(f, start, len, okm::lock_unlock, false);
+}
+
+// The names a directory holds, committed: as a file is (stream.cpp), and of the directory.
+// The handle was opened for reading, which is what this kernel asks for.
+int kal_fs_flush_dir(kal_dir d) {
+    const okm::directory fd(d.h);
+    if (fd < 0) return kal_err_invalid;
+    if (!okm::failed(okm::sys(okm::nr_fcntl, fd, okm::f_fullfsync, 0))) return kal_ok;
+    const okm_long r = okm::sys(okm::nr_fsync, fd);
+    // A volume that has nothing to commit says so of every one of its directories.
+    return !okm::failed(r) || r == -okm::e_inval || r == -okm::e_opnotsupp || r == -okm::e_notsup ? kal_ok : okm::translate(r);
 }
 
 // How much the volume holds, in bytes. `f_bavail' rather than `f_bfree': the
