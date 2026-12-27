@@ -596,8 +596,18 @@ int kal_fs_open(kal_dir base, const char* name, kal_uintptr len,
         asked(b, false, name, len);
         return kal_err_not_found;
     }
-    const okm_long fd = rights & okm::rights::unled ? open_unled(b, t.buf, f)
-                                                    : okm::sys(okm::nr_openat, b, reinterpret_cast<okm_long>(t.buf), f, 0666);
+    const auto asks = [&] {
+        return rights & okm::rights::unled ? open_unled(b, t.buf, f)
+                                           : okm::sys(okm::nr_openat, b, reinterpret_cast<okm_long>(t.buf), f, 0666);
+    };
+    okm_long fd = asks();
+    // A file opened to be created is there afterwards, so "not found" speaks of its directory. This kernel's `openat'
+    // says it of a directory that is there as well, to one of two programs that create one name at one moment: 2,589
+    // of 10,000 such opens on macOS 27.0.1, every one of them made when asked again (`open' says it to none). And of a
+    // directory being removed it says "invalid argument" as often as "not found". Asked again, both end in what is the
+    // case: the file, or a directory that is gone.
+    for (int again = 0; again < 8 && (flags & KAL_OPEN_CREATE) && (fd == -okm::e_noent || fd == -okm::e_inval); ++again)
+        fd = asks();
     if (okm::failed(fd)) {
         if (rights && (fd == -okm::e_noent || fd == -okm::e_notdir)) asked(b, false, name, len);
         return refused(fd, rights);
