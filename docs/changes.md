@@ -30,6 +30,9 @@ Corrected: a program may have as many descriptors as its user may, up to 10,240,
 starts is begun with those. One more than there is room for is `kal_err_no_memory`; it was a failure of the device. A program
 limits, or asks the use of, 4,096 units (64 before).
 
+Corrected: a file two programs create at one moment is created, and both have it. This kernel's `openat` told one of the two that it
+does not exist, its directory being there: 2,589 of 10,000 such opens on macOS 27.0.1. It is asked again.
+
 ## What 0.25.8 changes
 
 This implementation is built over openkal 0.27.4 as well as over 0.27.5. A build holds one openkal, and a platform names
