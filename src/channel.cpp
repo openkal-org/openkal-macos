@@ -153,12 +153,17 @@ kal_uintptr take(kal_u32 word, int fd) {
 // it grants; sending then waits for the reader, as it may.
 constexpr int kRoom = static_cast<int>(2 * (sizeof(kal_u32) * (2 + kMaxHandles) + kMaxBytes));
 
+// Without a signal for a closed peer. A socket whose peer has gone takes no option any more (EINVAL): one that
+// was accepted has its listener's.
+bool quiet(int fd) {
+    const int one = 1;
+    const okm_long r = okm::sys(okm::nr_setsockopt, fd, okm::sol_socket, so_nosigpipe, reinterpret_cast<okm_long>(&one), sizeof one);
+    return !okm::failed(r) || r == -okm::e_inval;
+}
+
 bool prepare(int fd) {
-    const int one = 1, room = kRoom;
-    if (okm::failed(okm::sys(okm::nr_fcntl, fd, okm::f_setfd, okm::fd_cloexec))
-        || okm::failed(okm::sys(okm::nr_setsockopt, fd, okm::sol_socket, so_nosigpipe,
-                                reinterpret_cast<okm_long>(&one), sizeof one)))
-        return false;
+    const int room = kRoom;
+    if (okm::failed(okm::sys(okm::nr_fcntl, fd, okm::f_setfd, okm::fd_cloexec)) || !quiet(fd)) return false;
     okm::sys(okm::nr_setsockopt, fd, okm::sol_socket, so_sndbuf, reinterpret_cast<okm_long>(&room), sizeof room);
     okm::sys(okm::nr_setsockopt, fd, okm::sol_socket, so_rcvbuf, reinterpret_cast<okm_long>(&room), sizeof room);
     return true;
@@ -355,10 +360,13 @@ int okm_channel_adopt(kal_stream s, kal_conn* out) {
 
 // A CHANNEL REACHED BY A NAME: the channel is a local stream socket already, so
 // the rendezvous is `okm_net_listen_at''s own (net.cpp), each end prepared as a
-// pair's is. A connector's framed messages wait in its socket until it is accepted.
+// pair's is. A connector's framed messages wait in its socket until it is accepted, and are there also
+// where it has gone by then.
 int okm_channel_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_listener* out) {
     if (out == nullptr) return kal_err_invalid;
-    return okm::listen_at(base, name, len, out->h);
+    const int e = okm::listen_at(base, name, len, out->h);
+    if (e == kal_ok) quiet(okm::unpack(out->h));
+    return e;
 }
 
 int okm_channel_accept(kal_listener l, kal_conn* out) {

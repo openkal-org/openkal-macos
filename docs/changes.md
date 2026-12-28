@@ -17,6 +17,8 @@ It is built over openkal 0.27.4 and 0.27.5 as well: what 0.27.6 added is declare
   bits of its mode and its access control list, given in one call (`setattrlistat`).
 - **Whether a node may be written** (`kal_fs_set_writable_at`): the owner's bit of its mode, and all three of a directory's;
   nobody's where it may not be.
+- **A directory's names, committed** (`kal_fs_flush_dir`, `KAL_FS_PROP_DURABLE_NAMES`): `F_FULLFSYNC` of the directory, as of a file, and
+  `fsync` where a volume does not take that. Stated for APFS and HFS+.
 - **A directory's names** (`kal_event_watch`): the filter of its node (`EVFILT_VNODE`). It says nothing of a file written in place, so
   `KAL_EVENT_PROP_WATCH_WRITES` is not stated. On a network volume a watch is refused.
 - **A bound upon connecting** (`kal_timeout_conn_open`): a connect that does not block, and `poll`.
@@ -26,9 +28,13 @@ It is built over openkal 0.27.4 and 0.27.5 as well: what 0.27.6 added is declare
 Corrected: a connector at a name whose listener has as many as it takes waits until there is room, as `timeout.h` describes it. This kernel
 refuses it, and it was told `kal_err_not_found`, as where nobody listens.
 
+Corrected: a connection whose connector has closed its end before it was accepted is accepted, and its end is found where it
+is used. This kernel takes no option on such a socket, which was reported as a failure of the device.
+
 Corrected: a program may have as many descriptors as its user may, up to 10,240, and not the 256 a shell begins it with; what it
 starts is begun with those. One more than there is room for is `kal_err_no_memory`; it was a failure of the device. A program
 limits, or asks the use of, 4,096 units (64 before).
+- **A message to every host of a link** (`KAL_DGRAM_PROP_BROADCAST`): `SO_BROADCAST` is set when a datagram endpoint is opened.
 
 Corrected: a file two programs create at one moment is created, and both have it. This kernel's `openat` told one of the two that it
 does not exist, its directory being there: 2,589 of 10,000 such opens on macOS 27.0.1. It is asked again.
