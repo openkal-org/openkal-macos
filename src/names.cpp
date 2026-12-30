@@ -52,7 +52,7 @@ const char* library() {
         const kal_intptr n = kal_env_image(image, max_name);
         okm_uptr end = n > 0 && n < static_cast<kal_intptr>(max_name) ? static_cast<okm_uptr>(n) : 0;
         while (end > 0 && image[end - 1] != '/') --end;
-        const bool is = end > 0 && (found(image, end, "openkal-names.dylib") || found(image, end, "../lib/openkal-names.dylib"));
+        const bool is = end > 0 && (found(image, end, "libopenkal-names.dylib") || found(image, end, "../lib/libopenkal-names.dylib"));
         __atomic_store_n(&g_looked, is ? 3 : 2, __ATOMIC_RELEASE);
         return is ? g_library : nullptr;
     }

@@ -185,8 +185,8 @@ void rules::only_ports(unsigned first) {
 int rules::write(const asked& of) {
     if (of.confined) confine(of);
     else put("(version 1)\n(allow default)\n");
-    if (of.library != nullptr) { put("(allow file-read* file-map-executable (literal "); quoted(of.library); put("))\n"); }
-    if (of.table != nullptr)   { put("(allow file-read* file-write* (literal "); quoted(of.table); put("))\n"); }
+    if (of.library != nullptr) { put("(allow file-read* file-test-existence file-map-executable (literal "); quoted(of.library); put("))\n"); }
+    if (of.table != nullptr)   { put("(allow file-read* file-write* file-test-existence (literal "); quoted(of.table); put("))\n"); }
     if (of.no_network) put(kNoNetwork);
     else if (of.ports != 0) { put(kNoNetwork); only_ports(of.ports); }
     else if (of.confined) put(kNetwork);

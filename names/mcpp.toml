@@ -1,0 +1,20 @@
+# The library that answers for programs which do not ask openkal (../src/names.cpp). A package of its own: it is loaded into
+# whatever program a confined start begins, so it has this system's library and nothing else beneath it.
+[package]
+name        = "openkal-macos-names"
+version     = "0.25.10"
+description = "Leads the paths and ports of a program of macOS to the directories and ports its start was given"
+license     = "Apache-2.0"
+repo        = "https://github.com/openkal-org/openkal-macos"
+
+[targets.openkal-names]
+kind = "shared"
+
+[build]
+sources  = ["names.cpp", "../src/ports.cpp"]
+include_dirs = ["../src"]
+cxxflags = ["-fno-exceptions", "-fno-rtti", "-fno-stack-protector", "-fvisibility=hidden"]
+default-profile = "release"
+
+[dependencies]
+openkal = "^0.27.4"
