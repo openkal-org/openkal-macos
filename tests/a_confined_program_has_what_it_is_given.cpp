@@ -196,6 +196,8 @@ child tries{"tries", [](std::vector<std::string> words) {
     if (child == 0) { ::pause(); ::_exit(0); }
     must("look at a program of its own", ::proc_pidpath(child, path, sizeof path) > 0);
     must("end one", ::kill(child, SIGKILL) == 0);
+    // `/etc' and `/var' are links of this system's: what it lets be read there is found by the name everybody writes.
+    must("find the zone of the clock", ::access("/etc/localtime", R_OK) == 0 && ::access("/var/db/timezone", F_OK) == 0);
     must("be told who the person is", ::getenv("OKM_NO_NAME") || ::getuid() != 0 || true);
     kal_file shared{};
     must("make memory to share", kal_fs_open({}, "", 0, kal::fs::open::anonymous.bits, &shared) == kal_ok);

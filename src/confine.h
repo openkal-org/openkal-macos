@@ -35,7 +35,7 @@ private:
     void quoted(const char* s);
     void number(unsigned n);
     void beneath(const char* path);          // the filter `(subpath "...")'
-    void above(const char* path);            // `(literal "...")' for every directory above it
+    void above(const char* path, const char* before);            // `(literal "...")' for every directory above it
     void confine(const asked& of);
     void parts(const asked& of);
     void only_ports(unsigned first);

@@ -66,13 +66,18 @@ constexpr char kHeld[] =
     "(allow file-read* file-test-existence (literal \"/\") (subpath \"/System\") (subpath \"/usr/lib\") (subpath \"/usr/share\")"
     " (subpath \"/Library/Apple\") (subpath \"/private/var/db/dyld\") (subpath \"/private/preboot/Cryptexes\")"
     " (subpath \"/private/var/db/timezone\") (literal \"/private/etc/localtime\") (literal \"/private/etc/passwd\")"
+    " (subpath \"/var/db/timezone\") (literal \"/etc/localtime\") (literal \"/etc/passwd\") (literal \"/etc/group\")"
+    " (literal \"/etc/protocols\") (literal \"/etc/services\") (subpath \"/etc/ssl\") (subpath \"/var/select\")"
     " (literal \"/private/etc/group\") (literal \"/private/etc/protocols\") (literal \"/private/etc/services\")"
     " (subpath \"/private/etc/ssl\") (subpath \"/private/var/select\"))\n"
     "(allow file-map-executable (subpath \"/System\") (subpath \"/usr/lib\") (subpath \"/Library/Apple\")"
     " (subpath \"/private/preboot/Cryptexes\"))\n"
     "(allow file-read-metadata file-test-existence (literal \"/etc\") (literal \"/tmp\") (literal \"/var\") (literal \"/private\")"
     " (literal \"/private/etc\") (literal \"/private/var\") (literal \"/private/tmp\") (literal \"/usr\") (literal \"/dev\")"
-    " (literal \"/private/var/select\") (literal \"/private/var/db\"))\n";
+    " (literal \"/private/var/select\") (literal \"/private/var/db\") (literal \"/var/db\"))\n"
+    // Where the person's compilers are, by which this system's `git', `clang' and `python3' find what they start.
+    "(allow file-read* file-test-existence (literal \"/private/var/db/xcode_select_link\") (literal \"/var/db/xcode_select_link\")"
+    " (literal \"/Library/Preferences/com.apple.dt.Xcode.plist\"))\n";
 
 // OFF THE NETWORK (0.27.2): no IP endpoint of either family is reached, bound
 // or listened at, the loopback's included; a socket of this system's own
@@ -87,7 +92,8 @@ constexpr char kNetwork[] =
     "(allow network-outbound (remote ip \"*:*\")) (allow network-bind (local ip \"*:*\"))"
     " (allow network-inbound (local ip \"*:*\"))\n"
     "(allow network-outbound (literal \"/private/var/run/mDNSResponder\"))\n"
-    "(allow file-read* (literal \"/private/etc/resolv.conf\") (literal \"/private/var/run/resolv.conf\"))\n"
+    "(allow file-read* (literal \"/private/etc/resolv.conf\") (literal \"/private/var/run/resolv.conf\")"
+    " (literal \"/etc/resolv.conf\") (literal \"/var/run/resolv.conf\"))\n"
     "(allow mach-lookup (global-name \"com.apple.SystemConfiguration.configd\")"
     " (global-name \"com.apple.dnssd.service\") (global-name \"com.apple.networkd\"))\n";
 
@@ -154,11 +160,34 @@ void rules::number(unsigned v) {
     do { b[--i] = static_cast<char>('0' + v % 10); v /= 10; } while (v != 0);
     put(b + i);
 }
-void rules::beneath(const char* path) { put(" (subpath "); quoted(path); put(")"); }
-void rules::above(const char* path) {
+// WHETHER SOMETHING IS THERE is asked by the name as it was written, before a link in it is followed (measured, macOS 15): what
+// lies in `/private/etc', `/private/var' and `/private/tmp' has the name without the first part as well, by which it is known.
+static const char* as_written(const char* path) {
+    static constexpr const char* tops[] = { "/private/etc", "/private/var", "/private/tmp" };
+    for (const char* const top : tops) {
+        const okm_uptr n = length(top);
+        okm_uptr i = 0;
+        while (i < n && path[i] == top[i]) ++i;
+        if (i == n && (path[n] == '/' || path[n] == '\0')) return path + sizeof "/private" - 1;
+    }
+    return nullptr;
+}
+void rules::beneath(const char* path) {
+    put(" (subpath "); quoted(path); put(")");
+    if (const char* shorter = as_written(path)) { put(" (subpath "); quoted(shorter); put(")"); }
+}
+// Every directory `path' is in, but those `before' is in too, which the rule has already.
+void rules::above(const char* path, const char* before) {
     char part[max_name + 1];
+    const bool shared = before != nullptr;
+    okm_uptr n = 0, k = 0;
+    if (shared) for (; path[k] != '\0' && path[k] == before[k]; ++k) if (path[k] == '/') n = k + 1;
     for (okm_uptr i = 0; path[i] != '\0' && i < max_name; ++i) {
-        if (path[i] == '/' && i > 0) { part[i] = '\0'; put(" (literal "); quoted(part); put(")"); }
+        if (path[i] == '/' && i > 0 && !(shared && i < n)) {
+            part[i] = '\0';
+            put(" (literal "); quoted(part); put(")");
+            if (const char* shorter = as_written(part)) { put(" (literal "); quoted(shorter); put(")"); }
+        }
         part[i] = path[i];
     }
 }
@@ -243,7 +272,7 @@ void rules::parts(const asked& of) {
             }
             if (hidden) {
                 put("(allow file-read* file-test-existence file-map-executable process-exec* network*"); beneath(path); put(")\n");
-                put("(allow file-read-metadata file-test-existence"); above(path); put(")\n");
+                put("(allow file-read-metadata file-test-existence"); above(path, nullptr); put(")\n");
             }
             if (writes(i) && (hidden || differs)) { put("(allow file-write* file-ioctl"); beneath(path); put(")\n"); }
             if (!writes(i) && differs) { put("(deny file-write* file-link"); beneath(path); put(")\n"); stays(path, next); }
@@ -264,8 +293,12 @@ void rules::confine(const asked& of) {
     put(kHeld);
     put("(allow file-read* file-test-existence file-map-executable process-exec* (literal "); quoted(of.program); put(")");
     each(false, [&](const char* p) { beneath(p); });
-    put(")\n(allow file-read-metadata file-test-existence (literal \"/\")"); above(of.program);
-    each(false, [&](const char* p) { above(p); });
+    put(")\n(allow file-read-metadata file-test-existence (literal \"/\")"); above(of.program, nullptr);
+    {
+        char last[max_name + 1];
+        copy(last, of.program, length(of.program) + 1);
+        each(false, [&](const char* p) { above(p, last); copy(last, p, length(p) + 1); });
+    }
     put(")\n");
     bool any = false;
     each(true, [&](const char*) { any = true; });
