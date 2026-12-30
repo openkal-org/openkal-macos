@@ -282,8 +282,17 @@ int kal_exec_map_part(void* region, kal_uintptr offset, kal_uintptr size, kal_fi
     if (at > length || static_cast<kal_u64>(size) > length - at) return kal_err_invalid;
     // WRITTEN PRIVATELY (0.23): a private mapping, so a page written is the
     // program's own copy.
-    const okm_long prot = okm::prot_read | ((how & KAL_EXEC_MAP_EXECUTE) ? okm::prot_exec : 0)
-                        | ((how & KAL_EXEC_MAP_WRITE) ? okm::prot_write : 0);
+    //
+    // EXECUTED IN TWO STEPS (0.25.10): mapped to be read, and then made executable. Where this system's integrity
+    // protection is on --- every machine but those a build service sets up without it --- the kernel refuses to
+    // map a file that carries no signature as executable (EPERM), and makes the same pages executable
+    // afterwards (measured, macOS 15.5 on arm64). In one step the refusal came after the kernel had taken away what the part held.
+    const okm_long prot = okm::prot_read | ((how & KAL_EXEC_MAP_WRITE) ? okm::prot_write : 0);
+    // A volume whose files are not executed refuses the second step, when the part is the file's already: asked first.
+    okm::kstatfs64 volume{};
+    if ((how & KAL_EXEC_MAP_EXECUTE) && !okm::failed(okm::sys(okm::nr_fstatfs64, fd, reinterpret_cast<okm_long>(&volume)))
+        && (volume.f_flags & 0x4u /* MNT_NOEXEC */))
+        return kal_err_not_supported;
     const okm_long r = okm::sys(okm::nr_mmap,
                                 reinterpret_cast<okm_long>(static_cast<char*>(region) + offset),
                                 static_cast<okm_long>(size), prot, okm::map_private | okm::map_fixed, fd,
@@ -294,6 +303,9 @@ int kal_exec_map_part(void* region, kal_uintptr offset, kal_uintptr size, kal_fi
         if (-r == okm::e_nodev || -r == okm::e_perm) return kal_err_not_supported;
         return okm::translate(r);
     }
+    if (how & KAL_EXEC_MAP_EXECUTE)
+        if (const okm_long e = okm::sys(okm::nr_mprotect, r, static_cast<okm_long>(size), okm::prot_read | okm::prot_exec); okm::failed(e))
+            return -e == okm::e_perm || -e == okm::e_acces ? kal_err_not_supported : okm::translate(e);
     // READ IN NOW (0.23): the kernel is told the part will be needed, and reads
     // it ahead. This system has no branch-target enforcement for an ordinary
     // program; KAL_EXEC_MAP_BTI maps as without it.
