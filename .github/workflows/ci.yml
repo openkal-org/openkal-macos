@@ -267,6 +267,11 @@ jobs:
       # moment, makes a locked scratch keychain its default: both only where
       # these say the keychains are the run's. Unset, the case is skipped, and
       # the assertion below then fails, as it should here.
+      # A package of its own (names/mcpp.toml): the case that needs it finds it there, and is skipped without it, which the
+      # assertion below does not accept.
+      - name: The library that leads a program's paths and ports
+        run: cd names && mcpp build && ls target/*/*/bin/libopenkal-names.dylib
+
       - name: This package's own tests
         env:
           OPENKAL_CONFORMANCE_SECRET: '1'
