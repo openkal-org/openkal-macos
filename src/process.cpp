@@ -194,7 +194,7 @@ struct vector {
                 || (c.resources && starts_with(s, l, kResources, kResourcesLen))
                 || (c.ports && starts_with(s, l, okm::ports::kOwn, sizeof okm::ports::kOwn - 1))
                 || (c.library && starts_with(s, l, okm::names::kInsert, sizeof okm::names::kInsert - 1))
-                || (c.library && starts_with(s, l, okm::names::kNames, sizeof okm::names::kNames - 1));
+                || (c.names && starts_with(s, l, okm::names::kNames, sizeof okm::names::kNames - 1));
         };
         kal_uintptr kept = 0;
         okm_uptr total = 0;
@@ -1015,16 +1015,23 @@ int kal_process_spawn(const kal_spawn* how,
     // The library that answers for programs that do not ask openkal, where one is here and there is something to answer.
     struct room { char* at = nullptr; ~room() { if (at) kal_free(at, okm::names::kMost, 1); } } said;
     char inserted[sizeof okm::names::kInsert + okm::max_name];
-    if (const char* library = confine || own_network ? okm::names::library() : nullptr; library != nullptr) {
+    // One that does is told the names all the same: what it starts without grants finds them so (`named', fs.cpp).
+    auto names = okm::names::is::nothing;
+    if (confine && how->grant_count > 0) {
         said.at = static_cast<char*>(kal_alloc(okm::names::kMost, 1));
         if (said.at == nullptr) return kal_err_no_memory;
-        if (confine && how->grant_count > 0 && okm::names::written(how->grants, granted, how->grant_count, said.at, okm::names::kMost))
-            carry.names = said.at;
-        if (carry.names != nullptr || own_network) {
-            okm::copy(inserted, okm::names::kInsert, sizeof okm::names::kInsert - 1);
-            okm::copy(inserted + sizeof okm::names::kInsert - 1, library, okm::length(library) + 1);
-            carry.library = inserted;
-        }
+        names = okm::names::written(how->grants, granted, how->grant_count, said.at, okm::names::kMost);
+        if (names != okm::names::is::nothing) carry.names = said.at;
+    }
+    if (const char* library = names == okm::names::is::elsewhere || own_network ? okm::names::library() : nullptr; library != nullptr) {
+        okm::copy(inserted, okm::names::kInsert, sizeof okm::names::kInsert - 1);
+        okm::copy(inserted + sizeof okm::names::kInsert - 1, library, okm::length(library) + 1);
+        carry.library = inserted;
+    }
+    // A start within one that is confined is of it, whatever variables the caller gives.
+    if (!confine) {
+        carry.names = okm::names::own(okm::names::kNames);
+        if (carry.library == nullptr && (carry.names != nullptr || carry.ports != nullptr)) carry.library = okm::names::own(okm::names::kInsert);
     }
 
     vector args, envs;

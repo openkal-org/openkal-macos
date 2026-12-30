@@ -14,7 +14,8 @@ Its programs listen and connect at the ports they were written with, and find ea
 **Grants at the names they were given under, for most programs** (`src/names.cpp`, `names/`): a library that is loaded into a
 started program leads its paths to the grants. A program that is not linked with the system's library, or that the system lets load
 none, does not find them; `KAL_PROCESS_PROP_GRANT_NAMES` is therefore not stated. The library is a package of its own, and
-stands beside the program or in the `lib` beside its directory. Without it there are no names.
+stands beside the program or in the `lib` beside its directory. Without it there are no names, but for programs that ask this
+interface: one that a confined program starts with no grants of its own finds those of the start, at their names.
 
 Mended:
 - A program above a C library of its own that asked for its own name ended there, for the variables are handed over in another way.

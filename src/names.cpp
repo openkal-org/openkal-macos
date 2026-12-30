@@ -11,6 +11,8 @@
 #include "internal.h"
 #include <openkal/env.h>
 
+namespace okm { extern char** g_envp; void ensure_recorded(); }
+
 namespace {
 
 char g_library[okm::max_name + 1];
@@ -60,20 +62,21 @@ const char* library() {
     return state == 3 ? g_library : nullptr;
 }
 
-bool written(const kal_preopen* grants, const okm_long* fds, kal_uintptr count, char* out, okm_uptr cap) {
+is written(const kal_preopen* grants, const okm_long* fds, kal_uintptr count, char* out, okm_uptr cap) {
     char place[max_name + 1];
     okm_uptr n = sizeof kNames - 1;
     copy(out, kNames, n);
-    bool any = false;
+    is what = is::nothing;
     for (kal_uintptr i = 0; i < count; ++i) {
         const kal_preopen& g = grants[i];
         if (g.len == 0 || g.name[0] != '/' || failed(sys(nr_fcntl, fds[i], f_getpath, reinterpret_cast<okm_long>(place)))) continue;
         const okm_uptr m = length(place);
         bool same = m == g.len;
         for (okm_uptr k = 0; same && k < m; ++k) same = place[k] == g.name[k];
-        any = any || !same;
+        if (!same) what = is::elsewhere;
+        else if (what == is::nothing) what = is::where_it_lies;
         // One that is where it is said to be is written too: it stands above a wider grant that is not.
-        if (n + g.len + m + 48 >= cap) return false;
+        if (n + g.len + m + 48 >= cap) return is::nothing;
         char* o = out + n;
         *o++ = ';'; o = number(o, g.len); *o++ = ',';
         copy(o, g.name, g.len); o += g.len;
@@ -82,7 +85,17 @@ bool written(const kal_preopen* grants, const okm_long* fds, kal_uintptr count, 
         n = static_cast<okm_uptr>(o - out);
     }
     out[n] = '\0';
-    return any;
+    return what;
+}
+
+const char* own(const char* key) {
+    ensure_recorded();
+    for (char** e = g_envp; e && *e; ++e) {
+        okm_uptr i = 0;
+        while (key[i] != '\0' && (*e)[i] == key[i]) ++i;
+        if (key[i] == '\0') return *e;
+    }
+    return nullptr;
 }
 
 }  // namespace okm::names

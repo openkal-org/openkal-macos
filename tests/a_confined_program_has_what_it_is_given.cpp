@@ -37,6 +37,19 @@ kal_dir root() {
     }
     return {};
 }
+// The directory of this program's that holds `path', and what is left of it there.
+kal_dir holds(const std::string& path, std::string& rest) {
+    kal_dir best{};
+    std::size_t longest = 0;
+    for (kal_uintptr i = 0; i < kal_fs_preopen_count(); ++i) {
+        kal_dir d{}; char n[4096]; kal_uintptr l = 0;
+        if (kal_fs_preopen(i, &d, n, sizeof n, &l) != kal_ok || l <= longest) continue;
+        const std::string name(n, l);
+        if (!path.starts_with(name) || (name != "/" && path.size() > l && path[l] != '/')) continue;
+        best = d; longest = l; rest = path.substr(path.size() > l && path[l] == '/' ? l + 1 : l);
+    }
+    return best;
+}
 std::string self() {
     char at[4096];
     const kal_intptr n = kal_env_image(at, sizeof at);
@@ -83,10 +96,10 @@ int run(const char* errand, const std::vector<std::string>& words, const Grants*
     std::vector<kal_uintptr> lens;
     for (const auto& a : command) args.push_back(a.c_str()), lens.push_back(a.size());
     const auto grants = given ? given->all() : std::vector<kal_preopen>{};
-    const kal_spawn how{root(), work, nullptr, given ? grants.data() : nullptr, grants.size(), flags};
-    const std::string at = self();
+    std::string at;
+    const kal_spawn how{holds(self(), at), work, nullptr, given ? grants.data() : nullptr, grants.size(), flags};
     kal_process p{};
-    const int made = kal_process_spawn(&how, at.c_str() + 1, at.size() - 1, args.data(), lens.data(), args.size(), nullptr, nullptr, 0, nullptr, &p);
+    const int made = kal_process_spawn(&how, at.data(), at.size(), args.data(), lens.data(), args.size(), nullptr, nullptr, 0, nullptr, &p);
     if (made != kal_ok) return -100 - made;
     int status = -1, ended = 0;
     kal_process_wait(p, &status, &ended);
@@ -184,12 +197,34 @@ child tries{"tries", [](std::vector<std::string> words) {
     must("look at a program of its own", ::proc_pidpath(child, path, sizeof path) > 0);
     must("end one", ::kill(child, SIGKILL) == 0);
     must("be told who the person is", ::getenv("OKM_NO_NAME") || ::getuid() != 0 || true);
+    kal_file shared{};
+    must("make memory to share", kal_fs_open({}, "", 0, kal::fs::open::anonymous.bits, &shared) == kal_ok);
+    std::string rest;
+    const int found = run("finds", {given}, nullptr, 0, holds(given, rest));
+    must(("start a program that finds the same: " + std::to_string(found)).c_str(), found == 30);
     const int terminal = ::posix_openpt(O_RDWR | O_NOCTTY);
     must("make a terminal", terminal >= 0 && ::grantpt(terminal) == 0 && ::unlockpt(terminal) == 0 && ::open(::ptsname(terminal), O_RDWR | O_NOCTTY) >= 0);
     const int said = ::open((given + kSaid).c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0600);
     (void)!::write(said, could.data(), could.size());
     ::close(said);
     return could.empty() ? 40 : 41;
+}};
+// Started by the confined one, which gave it nothing: the directories are at their names, what is covered is as the grant there
+// has it, and there is no other.
+child finds{"finds", [](std::vector<std::string> words) {
+    const std::string given = words.at(0);
+    int result = 0;
+    for (kal_uintptr i = 0; i < kal_fs_preopen_count(); ++i) {
+        kal_dir d{}; char n[4096]; kal_uintptr l = 0; kal_node_info node{};
+        node.self_size = sizeof node;
+        if (kal_fs_preopen(i, &d, n, sizeof n, &l) != kal_ok) return 1;
+        const std::string name(n, l);
+        if (name == "/") return 2;
+        if (i == 0 && name != given) return 3;                              // the directory it is in
+        if (name == given && kal_fs_info(d, "file", 4, 0, 0, &node) == kal_ok && node.kind == kal_node_file) result |= 10;
+        if (name == given + "/hides/private" && kal_fs_info(d, "kept", 4, 0, 0, &node) == kal_ok && node.kind == kal_node_absent) result |= 20;
+    }
+    return result;
 }};
 child waits{"waits", [](std::vector<std::string>) { ::pause(); return 0; }};
 

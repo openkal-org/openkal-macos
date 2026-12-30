@@ -13,7 +13,11 @@ constexpr okm_uptr kMost = 32768;
 // directory `lib' beside that one's.
 const char* library();
 
-// `KAL_NAMES={;<len>,<name>,<len>,<place>}': the grants whose name is another than their place. False where there is none.
-bool written(const kal_preopen* grants, const okm_long* fds, kal_uintptr count, char* out, okm_uptr cap);
+// `KAL_NAMES={;<len>,<name>,<len>,<place>}': the grants of a start, and whether one's name is another than its place.
+enum class is { nothing, where_it_lies, elsewhere };
+is written(const kal_preopen* grants, const okm_long* fds, kal_uintptr count, char* out, okm_uptr cap);
+
+// The variable of this program's own that begins so, or null.
+const char* own(const char* key);
 
 }  // namespace okm::names

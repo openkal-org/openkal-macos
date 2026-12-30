@@ -51,7 +51,7 @@ constexpr char kHeld[] =
     " (global-name \"com.apple.trustd\") (global-name \"com.apple.trustd.agent\"))\n"
     "(allow ipc-posix-shm-read* (ipc-posix-name \"apple.shm.notification_center\"))\n"
     // Memory and marks between programs of one sandbox have no name outside of it here; these are by a name.
-    "(allow ipc-posix-sem) (allow ipc-posix-shm-read* ipc-posix-shm-write* (ipc-posix-name-regex #\"^/openkal-\"))\n"
+    "(allow ipc-posix-sem) (allow ipc-posix-shm-read* ipc-posix-shm-write* (ipc-posix-name-regex #\"^/openkal[.]\"))\n"
     "(allow system-socket)\n"
     // A terminal it makes, and none that is somebody's: the kernel marks the one that it made.
     "(allow pseudo-tty) (allow file-test-existence file-read-metadata (regex #\"^/dev/ttys[0-9]+$\"))\n"
