@@ -2,6 +2,27 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.25.10 adds and mends (openkal 0.27.8)
+
+**A confined program is held off the person's other programs** (`src/confine.cpp`). The rules allowed all but the files outside
+the grants: such a program ended other programs, read their variables, and reached the clipboard, the key store and the service that
+starts programs (measured on macOS 15.5). They are now a list of what is allowed, and `KAL_PROCESS_PROP_CONFINE_PROGRAMS` is stated.
+
+**A network of a program's own** (`KAL_SPAWN_OWN_NETWORK`, `src/ports.cpp`): 32 ports of the loopback are set aside for a start.
+Its programs listen and connect at the ports they were written with, and find each other alone.
+
+**Grants at the names they were given under, for most programs** (`src/names.cpp`, `names/`): a library that is loaded into a
+started program leads its paths to the grants. A program that is not linked with the system's library, or that the system lets load
+none, does not find them; `KAL_PROCESS_PROP_GRANT_NAMES` is therefore not stated. The library is a package of its own, and
+stands beside the program or in the `lib` beside its directory. Without it there are no names.
+
+Mended:
+- A program above a C library of its own that asked for its own name ended there, for the variables are handed over in another way.
+- A file's instructions mapped at a start are executed where the system asks for signatures: the pages are read first and
+  allowed to be executed after.
+
+The [design notes](design.md#what-a-confined-program-may-do) say what such a program does not have, and what it costs.
+
 ## What 0.25.9 adds (openkal 0.27.6)
 
 It is built over openkal 0.27.4 and 0.27.5 as well: what 0.27.6 added is declared in `src/interface.h`.
