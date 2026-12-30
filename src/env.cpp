@@ -12,6 +12,8 @@ namespace okm {
 int    g_argc = 0;
 char** g_argv = nullptr;
 char** g_envp = nullptr;
+// The vector the kernel passes after the environment, where this program was handed it.
+char** g_apple = nullptr;
 // Whether SIGPIPE was ignored HERE, at the default this program was started
 // with: a program it starts is given the default back (process.cpp).
 bool   g_pipe_ignored_here = false;
@@ -129,7 +131,8 @@ void ignore_sigpipe() {
     if (!okm::failed(okm::sys(46 /* sigaction */, 13, reinterpret_cast<okm_long>(&act), 0)))
         okm::g_pipe_ignored_here = true;
 }
-[[gnu::constructor(101)]] void capture(int argc, char** argv, char** envp) {
+[[gnu::constructor(101)]] void capture(int argc, char** argv, char** envp, char** apple) {
+    okm::g_apple = apple;
     if (okm::g_argv == nullptr) okm::record(argc, argv, envp);
     ignore_sigpipe();
     okm::take_descriptors();
@@ -151,14 +154,29 @@ kal_intptr give(const char* v, kal_uintptr n, char* out, kal_uintptr cap) {
     return static_cast<kal_intptr>(n);
 }
 
-// `executable_path=' from the vector this kernel passes after the environment:
-// the name it was given to start this program, or null.
+// `executable_path=' from the vector this kernel passes after the environment: the name it was given to start
+// this program, or null.
+//
+// THE LOADER HANDS IT TO AN INITIALISER, BY ITSELF (0.25.10). It was looked for behind the environment, which is where the
+// kernel lays it, and `environ' is not: a program's library moves that vector when it adds a variable, and an
+// initialiser that ran before this one's and asked openkal had recorded the moved one. The search then read
+// what lay behind it, and ended the program or did not as the memory happened to be. Before
+// this package's initialiser ran it is found from the arguments, which nobody moves; whether the
+// environment behind them still ends where it did is not known, so a word is looked at only where the stack is.
 const char* given_name() {
     okm::ensure_recorded();
-    if (okm::g_envp == nullptr) return nullptr;
-    char** a = okm::g_envp;
-    while (*a) ++a;
-    for (++a; *a; ++a) {
+    char** a = okm::g_apple;
+    if (a == nullptr) {
+        if (okm::g_argv == nullptr) return nullptr;
+        a = okm::g_argv + okm::g_argc + 1;
+        while (*a) ++a;
+        ++a;
+    }
+    const auto on_the_stack = [&](const char* s) {
+        const auto at = reinterpret_cast<okm_uptr>(s), from = reinterpret_cast<okm_uptr>(okm::g_argv);
+        return at > from && at - from < (okm_uptr{1} << 21);     // ARG_MAX and room to spare
+    };
+    for (; *a && on_the_stack(*a); ++a) {
         const char key[] = "executable_path=";
         kal_uintptr i = 0;
         while (key[i] != '\0' && (*a)[i] == key[i]) ++i;

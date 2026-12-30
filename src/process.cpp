@@ -4,6 +4,9 @@
 #include "rights.h"
 #include "lent.h"
 #include "sandbox.h"
+#include "confine.h"
+#include "ports.h"
+#include "names.h"
 #include <openkal/process.h>
 #include <openkal/memory.h>
 #include <openkal/task.h>
@@ -26,91 +29,6 @@ namespace {
 bool units_observable();   // defined beside the unit's reference (clause 7.18)
 
 
-
-// --- confinement (0.23): this system's sandbox ---------------------------------
-//
-// THE RULES ARE THIS SYSTEM'S PROFILE LANGUAGE, compiled before the duplication,
-// applied to the started program before it is replaced (src/sandbox.cpp), and
-// kept across the replacement. Everything is allowed but reading a file's
-// content outside the grants and this system's own libraries, and writing
-// outside the grants that are not read-only and the devices a program writes to.
-// Asking whether a name exists, and what it is, is not refused: it reveals what
-// the name is, which the rule above already allows a program to learn by trying.
-//
-// THE RULES ARE AS LONG AS THE GRANTS MAKE THEM (0.22.1). A fixed 16 KiB was
-// exceeded by sixteen long grants, and the start was refused with
-// kal_err_invalid, which says the request was malformed. The capacity is now
-// the bound of what `build' can write --- the fixed rules, the program's name
-// quoted, and each grant's name quoted in both rules --- and memory for it is
-// obtained before the start. A start whose rules cannot be held fails with
-// kal_err_no_memory; one whose rules outgrow the bound, which the bound
-// excludes, with kal_err_no_space.
-struct profile {
-    static constexpr okm_uptr kFixed = 1024;          // the literal rules, with room
-    static constexpr okm_uptr kName  = 1024;          // F_GETPATH's MAXPATHLEN
-    static constexpr okm_uptr kGrant = 2 * (16 + 2 * kName + 2);
-    char*    text = nullptr;
-    okm_uptr cap  = 0;
-    okm_uptr n    = 0;
-    profile() = default;
-    profile(const profile&) = delete;
-    profile& operator=(const profile&) = delete;
-    ~profile() { if (text) kal_free(text, cap, 1); }
-    bool reserve(kal_uintptr grants, const char* program) {
-        okm_uptr p = 0;
-        while (program[p]) ++p;
-        cap  = kFixed + 2 * p + 4 + grants * kGrant;
-        text = static_cast<char*>(kal_alloc(cap, 1));
-        return text != nullptr;
-    }
-    bool put(const char* s) { while (*s) { if (n + 1 >= cap) return false; text[n++] = *s++; } text[n] = '\0'; return true; }
-    bool quoted(const char* s) {
-        if (!put("\"")) return false;
-        for (; *s; ++s) {
-            if (n + 3 >= cap) return false;
-            if (*s == '"' || *s == '\\') text[n++] = '\\';
-            text[n++] = *s;
-        }
-        text[n] = '\0';
-        return put("\"");
-    }
-    int build(const okm_long* grants, const okm_u32* rights, kal_uintptr g, const char* program) {
-        if (!reserve(g, program)) return kal_err_no_memory;
-        char path[kName];
-        bool ok = put("(version 1)\n(allow default)\n(deny file-write* (require-not (require-any"
-                      " (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\")");
-        for (kal_uintptr i = 0; ok && i < g; ++i) {
-            if (rights[i] & okm::rights::read_only) continue;
-            if (okm::failed(okm::sys(okm::nr_fcntl, grants[i], okm::f_getpath, reinterpret_cast<okm_long>(path)))) continue;
-            ok = put(" (subpath ") && quoted(path) && put(")");
-        }
-        // WHAT A PROGRAM OF THIS SYSTEM READS BEFORE ITS FIRST INSTRUCTION:
-        // its libraries, in /System, /usr/lib and the system's cryptex
-        // (/private/preboot/Cryptexes), the loader's caches, and the root
-        // directory itself, which the system's start reads --- refused it, a
-        // program is ended there (measured on macOS 15: SIGABRT, termination
-        // namespace 35, `deny file-read-data /'). The root's entries are names,
-        // which every program may learn by trying them.
-        ok = ok && put(")))\n(deny file-read-data (require-not (require-any"
-                       " (literal \"/\") (subpath \"/System\") (subpath \"/usr/lib\") (subpath \"/usr/share\")"
-                       " (subpath \"/private/var/db/dyld\") (subpath \"/private/preboot/Cryptexes\")"
-                       " (subpath \"/Library/Apple\") (subpath \"/dev\")"
-                       " (literal ") && quoted(program) && put(")");
-        for (kal_uintptr i = 0; ok && i < g; ++i) {
-            if (okm::failed(okm::sys(okm::nr_fcntl, grants[i], okm::f_getpath, reinterpret_cast<okm_long>(path)))) continue;
-            ok = put(" (subpath ") && quoted(path) && put(")");
-        }
-        return ok && put(")))\n") ? kal_ok : kal_err_no_space;
-    }
-};
-
-// OFF THE NETWORK (0.27.2): no IP endpoint of either family is reached, bound
-// or listened at, the loopback's included; a socket of this system's own
-// domain (a named connection, clause 7.22) is left as it is.
-constexpr char kNoNetwork[] =
-    "(deny network-outbound (remote ip \"*:*\"))\n"
-    "(deny network-bind (local ip \"*:*\"))\n"
-    "(deny network-inbound (local ip \"*:*\"))\n";
 
 constexpr char     kPreopens[]  = "KAL_PREOPENS=";
 constexpr okm_uptr kPreopensLen = sizeof kPreopens - 1;
@@ -143,6 +61,11 @@ struct conveyance {
     okm_long    record_src[16];
     kal_uintptr records = 0;
     const char* resources = nullptr;
+    // The ports of the start's own network (src/ports.cpp), and the library that answers for programs that do not ask
+    // openkal (names/) with what it is told: each a whole variable, or null.
+    const char* ports = nullptr;
+    const char* library = nullptr;
+    const char* names = nullptr;
 };
 
 bool names_preopens(const char* s, kal_uintptr n) {
@@ -268,7 +191,10 @@ struct vector {
                    const kal_preopen* grants, kal_uintptr g, const conveyance& c) {
         auto left_out = [&](const char* s, kal_uintptr l) {
             return names_preopens(s, l) || starts_with(s, l, kRights, kRightsLen)
-                || (c.resources && starts_with(s, l, kResources, kResourcesLen));
+                || (c.resources && starts_with(s, l, kResources, kResourcesLen))
+                || (c.ports && starts_with(s, l, okm::ports::kOwn, sizeof okm::ports::kOwn - 1))
+                || (c.library && starts_with(s, l, okm::names::kInsert, sizeof okm::names::kInsert - 1))
+                || (c.library && starts_with(s, l, okm::names::kNames, sizeof okm::names::kNames - 1));
         };
         kal_uintptr kept = 0;
         okm_uptr total = 0;
@@ -285,7 +211,9 @@ struct vector {
         if (c.any_rights) extra += kRightsLen + kPidDigits + c.rights_len + 1;
         const okm_uptr res_len = c.resources ? okm::length(c.resources) : 0;
         if (c.resources) extra += kResourcesLen + res_len + 1;
-        slots_bytes = (kept + (grants ? 1 : 0) + (c.any_rights ? 1 : 0) + (c.resources ? 1 : 0) + 1)
+        const char* const whole[] = { c.ports, c.library, c.names };
+        for (const char* v : whole) if (v != nullptr) extra += okm::length(v) + 1;
+        slots_bytes = (kept + (grants ? 1 : 0) + (c.any_rights ? 1 : 0) + (c.resources ? 1 : 0) + 3 + 1)
                     * sizeof(char*);
         bytes_bytes = total + extra == 0 ? 1 : total + extra;
         slots = static_cast<char**>(kal_alloc(slots_bytes, alignof(char*)));
@@ -331,6 +259,13 @@ struct vector {
             okm::copy(o, c.resources, res_len); o += res_len;
             *o = '\0';
             at = static_cast<okm_uptr>(o + 1 - bytes);
+        }
+        for (const char* v : whole) {
+            if (v == nullptr) continue;
+            const okm_uptr len = okm::length(v) + 1;
+            okm::copy(bytes + at, v, len);
+            slots[k++] = bytes + at;
+            at += len;
         }
         slots[k] = nullptr;
         return true;
@@ -979,7 +914,7 @@ int kal_process_spawn(const kal_spawn* how,
     constexpr kal_uintptr preferences = KAL_SPAWN_RESOURCES_BALANCED | KAL_SPAWN_RESOURCES_PERFORMANCE
                                       | KAL_SPAWN_RESOURCES_ECONOMY;
     if (how->flags & ~(nulls | preferences | KAL_SPAWN_CONFINE | KAL_SPAWN_FOREGROUND | KAL_SPAWN_NO_TERMINAL
-                       | KAL_SPAWN_NO_NETWORK))
+                       | KAL_SPAWN_NO_NETWORK | KAL_SPAWN_OWN_NETWORK))
         return kal_err_not_supported;
     // THE TERMINAL'S FOREGROUND AND NONE AT ALL (0.26.3, clauses 7.20 and 7.21).
     const bool foreground = (how->flags & KAL_SPAWN_FOREGROUND) != 0;
@@ -1004,7 +939,10 @@ int kal_process_spawn(const kal_spawn* how,
     // OFF THE NETWORK (0.27.2): rules of the same sandbox, alone or after a
     // confinement's.
     const bool no_network = (how->flags & KAL_SPAWN_NO_NETWORK) != 0;
-    const bool sandboxed = confine || no_network;
+    // A NETWORK OF ITS OWN (0.27.8, clause 7.28): ports nobody else has (src/ports.cpp).
+    const bool own_network = (how->flags & KAL_SPAWN_OWN_NETWORK) != 0;
+    if (own_network && no_network) return kal_err_invalid;
+    const bool sandboxed = confine || no_network || own_network;
     // THE NULL DEVICE BESIDE A STREAM AT ONE POSITION is two answers to one
     // question (openkal 0.22, clause 7.15).
     if (streams != nullptr
@@ -1065,6 +1003,30 @@ int kal_process_spawn(const kal_spawn* how,
                     : preference == KAL_SPAWN_RESOURCES_ECONOMY ? "economy"
                     : preference == KAL_SPAWN_RESOURCES_BALANCED ? "balanced" : nullptr;
 
+    okm::ports::block ports;
+    if (own_network) if (const int e = ports.take(); e != kal_ok) return e;
+    // What a program that this one starts within its own network is told, whatever the caller gives it.
+    char ports_said[sizeof okm::ports::kOwn + 8];
+    if (const unsigned first = own_network ? ports.first : okm::ports::first(); first != 0) {
+        okm::copy(ports_said, okm::ports::kOwn, sizeof okm::ports::kOwn - 1);
+        *put_decimal(ports_said + sizeof okm::ports::kOwn - 1, first) = '\0';
+        carry.ports = ports_said;
+    }
+    // The library that answers for programs that do not ask openkal, where one is here and there is something to answer.
+    struct room { char* at = nullptr; ~room() { if (at) kal_free(at, okm::names::kMost, 1); } } said;
+    char inserted[sizeof okm::names::kInsert + okm::max_name];
+    if (const char* library = confine || own_network ? okm::names::library() : nullptr; library != nullptr) {
+        said.at = static_cast<char*>(kal_alloc(okm::names::kMost, 1));
+        if (said.at == nullptr) return kal_err_no_memory;
+        if (confine && how->grant_count > 0 && okm::names::written(how->grants, granted, how->grant_count, said.at, okm::names::kMost))
+            carry.names = said.at;
+        if (carry.names != nullptr || own_network) {
+            okm::copy(inserted, okm::names::kInsert, sizeof okm::names::kInsert - 1);
+            okm::copy(inserted + sizeof okm::names::kInsert - 1, library, okm::length(library) + 1);
+            carry.library = inserted;
+        }
+    }
+
     vector args, envs;
     if (!args.build(argv, argv_lens, argc)) return kal_err_no_memory;
     if (!envs.build_env(envp, envp_lens, envc, how->grants, how->grant_count, carry))
@@ -1093,19 +1055,14 @@ int kal_process_spawn(const kal_spawn* how,
 
     // CONFINED (0.23): the rules are written and compiled here, before the
     // duplication, and applied in the duplicate before it is replaced.
-    profile rules;
-    if (confine) {
-        const int built = rules.build(granted, grant_rights, how->grant_count, whole);
-        if (built != kal_ok) return built;
-    } else if (no_network) {
-        if (!rules.reserve(0, "")) return kal_err_no_memory;
-        if (!rules.put("(version 1)\n(allow default)\n")) return kal_err_no_space;
-    }
-    if (no_network && !rules.put(kNoNetwork)) return kal_err_no_space;
+    okm::rules rules;
     okm::sandbox compiled;
     if (sandboxed) {
-        const int made = compiled.compile(rules.text);
-        if (made != kal_ok) return made;
+        const okm::rules::asked of{ granted, grant_rights, how->grant_count, whole,
+                                    carry.library != nullptr ? inserted + sizeof okm::names::kInsert - 1 : nullptr,
+                                    own_network ? ports.table : nullptr, confine, no_network, ports.first };
+        if (const int e = rules.write(of); e != kal_ok) return e;
+        if (const int e = compiled.compile(rules.text()); e != kal_ok) return e;
     }
 
     const okm_long in = streams ? static_cast<okm_long>(streams->in.h)  : 0;
@@ -1264,6 +1221,7 @@ int kal_process_spawn(const kal_spawn* how,
     // Written only after the start succeeded, and only when the unit was new:
     // the first member's identifier IS the group's.
     if (unit && join == 0) how->job->h = static_cast<kal_uintptr>(child);
+    if (own_network) ports.belongs_to(child);
 
     *out = kal_process{ static_cast<kal_uintptr>(child) };
     return kal_ok;
@@ -1732,6 +1690,7 @@ kal_uintptr okm_process_props(void) { return (units_observable() ? KAL_PROCESS_P
   | KAL_PROCESS_PROP_FOREGROUND | KAL_PROCESS_PROP_NO_TERMINAL
   | KAL_PROCESS_PROP_CONFINE
   | KAL_PROCESS_PROP_NO_NETWORK   // 0.25.2 (openkal 0.27.2): the same sandbox's network rules
+  | KAL_PROCESS_PROP_CONFINE_PROGRAMS | KAL_PROCESS_PROP_OWN_NETWORK   // 0.25.10 (openkal 0.27.8)
   | KAL_PROCESS_PROP_JOB_CPU      // 0.25.2 (openkal 0.27.2): the members' times, summed
   | KAL_PROCESS_PROP_JOB_MEMBERS | KAL_PROCESS_PROP_JOB_PAUSE   // 0.25.3 (openkal 0.27.4)
 #if defined(__aarch64__)

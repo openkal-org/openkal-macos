@@ -5,10 +5,10 @@ system's C library where a C library above it would define the same name, so one
 
 ```toml
 [dependencies]
-openkal = "^0.27.6"
+openkal = "^0.27.8"
 
 [target.'cfg(os = "macos")'.dependencies]
-openkal-macos = "^0.25.9"
+openkal-macos = "^0.25.10"
 ```
 
 Every interface of openkal is provided, on `arm64` and `x86_64`. By default it borrows the program's runtime; with
@@ -21,13 +21,14 @@ the feature `standalone` it is the whole environment of a program.
 | a directory whose changes are kept apart | a clone, on APFS |
 | a flush that outlasts the loss of power | on APFS and HFS+ |
 | a unit listed, paused, limited and ended | a process group |
-| confinement to the granted directories, no network | the system's sandbox |
+| confinement to the granted directories, off every other program, no network | the system's sandbox: what is not allowed is refused |
+| a network of a program's own | ports of the loopback set aside for the start; a program outside can still reach what listens there |
 | a name that leads nowhere through a link | a file, a directory and a listener; a program is not started by one |
 | who may use a file goes to the one that replaces it | its owner, group, mode and access control list, on APFS and HFS+ |
 | a directory's names watched | yes; a file written in place is not told |
 | which names were changed in a directory kept apart | not offered: a clone keeps no account |
 | a unit that keeps a background service | not offered |
-| names or a network of a program's own | not offered |
+| a directory at another name | not claimed: a library beside the program leads most programs' calls to it |
 
 What is not offered is not claimed, and a start that asks for it is refused.
 
