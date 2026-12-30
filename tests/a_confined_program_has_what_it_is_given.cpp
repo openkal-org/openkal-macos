@@ -51,15 +51,16 @@ std::string real(const std::string& path) {
 struct Grants {
     std::vector<std::string> names;
     std::vector<kal_dir>     held;
-    void add(const std::string& path, bool only_read) {
-        for (const auto& n : names) if (n == path) return;
+    void add(const std::string& path, bool only_read, std::string name = {}) {
+        if (name.empty()) name = path;
+        for (const auto& n : names) if (n == name) return;
         kal_dir d{}, a{};
         if (kal_fs_open_dir(root(), path.c_str() + 1, path.size() - 1, &d) != kal_ok) return;
         kal_dir_rights rights{};
         rights.self_size = sizeof rights;
         rights.flags = kal::fs::dir_read_only.bits;
         if (only_read && kal_fs_dir_attenuate(d, &rights, &a) != kal_ok) return;
-        names.push_back(path);
+        names.push_back(std::move(name));
         held.push_back(only_read ? a : d);
     }
     Grants() {
@@ -141,6 +142,10 @@ child tries{"tries", [](std::vector<std::string> words) {
     can("make one there", ::open((given + "/way/only/new").c_str(), O_CREAT | O_WRONLY, 0600) >= 0);
     can("give one of it another name", ::link((given + "/way/only/file").c_str(), (given + "/other").c_str()) == 0);
     can("move the way to it", ::rename((given + "/way").c_str(), (given + "/gone").c_str()) == 0 && ::rename((given + "/gone").c_str(), (given + "/way").c_str()) == 0);
+    can("read what another grant covers", ::open((given + "/hides/private/kept").c_str(), O_RDONLY) >= 0);
+    can("look at it", ::access((given + "/hides/private/kept").c_str(), F_OK) == 0);
+    can("write there", ::open((given + "/hides/private/new").c_str(), O_CREAT | O_WRONLY, 0600) >= 0);
+    can("move it to another name", ::rename((given + "/hides").c_str(), (given + "/shows").c_str()) == 0 && ::rename((given + "/shows").c_str(), (given + "/hides").c_str()) == 0);
     can("reach a socket outside", socket_at(outside + "/socket", false, &fd));
     can("reach a port outside", reaches(static_cast<unsigned short>(std::atoi(words.at(3).c_str()))));
     can("end a program outside", ::kill(pid, 0) == 0);
@@ -168,6 +173,8 @@ child tries{"tries", [](std::vector<std::string> words) {
     must("read a part that is only read", ::open((given + "/way/only/file").c_str(), O_RDONLY) >= 0);
     must("write beside it", ::open((given + "/way/beside").c_str(), O_CREAT | O_WRONLY, 0600) >= 0);
     must("write in a part of that", ::open((given + "/way/only/but/new").c_str(), O_CREAT | O_WRONLY, 0600) >= 0);
+    must("read what is given within what is covered", ::open((given + "/hides/private/shown/file").c_str(), O_RDONLY) >= 0);
+    must("write what covers nothing", ::open((given + "/over/new").c_str(), O_CREAT | O_WRONLY, 0600) >= 0);
     must("resolve a path of its own", real(given + "/file") == given + "/file");
     must("listen at a name there", socket_at(given + "/s", true, &fd));
     int other = -1;
@@ -192,8 +199,8 @@ UTest confined{"a_confined_program_has_what_it_is_given", [] {
     const std::string top = real(made), given = top + "/given", outside = top + "/outside";
     ::mkdir(given.c_str(), 0700);
     ::mkdir(outside.c_str(), 0700);
-    for (const auto* d : {"/way", "/way/only", "/way/only/but"}) ::mkdir((given + d).c_str(), 0700);
-    for (const auto& f : {given + "/file", given + "/way/only/file", outside + "/secret"}) ::close(::open(f.c_str(), O_CREAT | O_WRONLY, 0600));
+    for (const auto* d : {"/way", "/way/only", "/way/only/but", "/hides", "/hides/private", "/hides/private/shown", "/over"}) ::mkdir((given + d).c_str(), 0700);
+    for (const auto& f : {given + "/file", given + "/way/only/file", given + "/hides/private/kept", given + "/hides/private/shown/file", outside + "/secret"}) ::close(::open(f.c_str(), O_CREAT | O_WRONLY, 0600));
     expect(::symlink((outside + "/secret").c_str(), (given + "/leads-out").c_str()) == 0);
     int at_name = -1, at_port = -1;
     expect(fatal(socket_at(outside + "/socket", true, &at_name)));
@@ -202,6 +209,10 @@ UTest confined{"a_confined_program_has_what_it_is_given", [] {
     if (other == 0) { ::pause(); ::_exit(0); }
 
     Grants grants;
+    ::mkdir((top + "/empty").c_str(), 0700);
+    grants.add(given + "/hides/private/shown", true);
+    grants.add(top + "/empty", true, given + "/hides/private");    // a name that covers a directory; and one that covers an empty one
+    grants.add(top + "/empty", true, given + "/over");
     grants.add(given + "/way/only/but", false);    // in no order
     grants.add(given + "/way/only", true);
     grants.add(given, false);

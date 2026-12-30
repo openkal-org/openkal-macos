@@ -1058,7 +1058,7 @@ int kal_process_spawn(const kal_spawn* how,
     okm::rules rules;
     okm::sandbox compiled;
     if (sandboxed) {
-        const okm::rules::asked of{ granted, grant_rights, how->grant_count, whole,
+        const okm::rules::asked of{ how->grants, granted, grant_rights, how->grant_count, whole,
                                     carry.library != nullptr ? inserted + sizeof okm::names::kInsert - 1 : nullptr,
                                     own_network ? ports.table : nullptr, confine, no_network, ports.first };
         if (const int e = rules.write(of); e != kal_ok) return e;

@@ -57,7 +57,7 @@ openkal does for it meets the same rules.
 
 | | A confined program |
 |---|---|
-| files | its grants with their rights, and what the system starts any program with; a part given to be read alone within a directory that is written is so, and no directory on the way to it is moved |
+| files | its grants with their rights, and what the system starts any program with; a part given to be read alone within a directory that is written is so, and no directory on the way to it is moved; what a grant's name covers of another one is not reached by its own path |
 | programs | signals and looks at those of its own start; no list of processes is given, for the kernel's has everybody's |
 | services | those the system's library asks for a user's name, a zone and a log |
 | network | the caller's, none, or its own ports |

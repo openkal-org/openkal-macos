@@ -2,6 +2,7 @@
 #pragma once
 #include "sys.h"
 #include <openkal/types.h>
+#include <openkal/process.h>
 
 namespace okm {
 
@@ -14,6 +15,7 @@ public:
 
     // What one start asks of the rules. `ports' is the first of the ports set aside for it, 0 where it has none.
     struct asked {
+        const kal_preopen* given = nullptr;    // the names; the directories themselves, as descriptors, are `grants'
         const okm_long* grants = nullptr;
         const okm_u32*  rights = nullptr;
         kal_uintptr     count = 0;

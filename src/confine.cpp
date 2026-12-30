@@ -67,7 +67,7 @@ constexpr char kHeld[] =
     " (subpath \"/Library/Apple\") (subpath \"/private/var/db/dyld\") (subpath \"/private/preboot/Cryptexes\")"
     " (subpath \"/private/var/db/timezone\") (literal \"/private/etc/localtime\") (literal \"/private/etc/passwd\")"
     " (literal \"/private/etc/group\") (literal \"/private/etc/protocols\") (literal \"/private/etc/services\")"
-    " (subpath \"/private/etc/ssl\"))\n"
+    " (subpath \"/private/etc/ssl\") (subpath \"/private/var/select\"))\n"
     "(allow file-map-executable (subpath \"/System\") (subpath \"/usr/lib\") (subpath \"/Library/Apple\")"
     " (subpath \"/private/preboot/Cryptexes\"))\n"
     "(allow file-read-metadata file-test-existence (literal \"/etc\") (literal \"/tmp\") (literal \"/var\") (literal \"/private\")"
@@ -90,6 +90,28 @@ constexpr char kNetwork[] =
     "(allow file-read* (literal \"/private/etc/resolv.conf\") (literal \"/private/var/run/resolv.conf\"))\n"
     "(allow mach-lookup (global-name \"com.apple.SystemConfiguration.configd\")"
     " (global-name \"com.apple.dnssd.service\") (global-name \"com.apple.networkd\"))\n";
+
+bool same(const char* a, const char* b) { while (*a != '\0' && *a == *b) ++a, ++b; return *a == *b; }
+// Whether the directory at `path' is another than `held', and holds anything; then `path' becomes the name the kernel has for it.
+bool holds_another(char* path, okm_long held) {
+    using namespace okm;
+    const okm_long there = sys(nr_openat, at_fdcwd, reinterpret_cast<okm_long>(path), o_directory | o_cloexec, 0);
+    if (failed(there)) return false;
+    kstat64 a{}, b{};
+    bool holds = false;
+    if (!failed(sys(nr_fstat64, there, reinterpret_cast<okm_long>(&a))) && !failed(sys(nr_fstat64, held, reinterpret_cast<okm_long>(&b)))
+        && (a.dev != b.dev || a.ino != b.ino) && !failed(sys(nr_fcntl, there, f_getpath, reinterpret_cast<okm_long>(path)))) {
+        alignas(8) char entries[1024];
+        okm_long at = 0;
+        const okm_long got = sys(nr_getdirentries64, there, reinterpret_cast<okm_long>(entries), sizeof entries, reinterpret_cast<okm_long>(&at));
+        // Two are in every directory. One that cannot be read is taken to hold something.
+        int found = 0;
+        for (okm_long k = 0; k + 21 <= got; k += *reinterpret_cast<const unsigned short*>(entries + k + 16)) ++found;
+        holds = failed(got) || found > 2;
+    }
+    sys(nr_close, there);
+    return holds;
+}
 
 }  // namespace
 
@@ -141,34 +163,93 @@ void rules::above(const char* path) {
     }
 }
 
-// A PART THAT IS ONLY READ, within a directory that is written. The later rule holds: what is written within that part again comes behind
-// it, and so the parts are taken by the length of their names. No directory between the two is moved away, for the rules are about names.
+// WHERE ONE GRANT LIES WITHIN ANOTHER the later rule holds, so they are taken by the length of their places, the shortest first. Three
+// things are said again behind the rules for all of them:
+//
+//   covered   what a grant's name covers of an earlier one (clause 7.27, rule 1) is not found there. No directory is shown at another name here,
+//             so a program would find the covered one by its own: that is refused, unless it holds nothing.
+//   read      a part of a written directory that is only read
+//   given     a grant that lies within either
+//
+// No directory between the two is moved away from a written one: the rules are about names.
 void rules::parts(const asked& of) {
-    char path[max_name + 1], whole[max_name + 1];
-    const auto place = [&](kal_uintptr i, char* out) { return !failed(sys(nr_fcntl, of.grants[i], f_getpath, reinterpret_cast<okm_long>(out))); };
-    const auto begins = [&](const char* with, okm_uptr n) { while (n != 0 && path[n - 1] == with[n - 1]) --n; return n == 0; };
-    okm_uptr last = 0;
-    for (;;) {
+    // Where each grant lies, and what its name covers; empty: nothing that holds anything.
+    struct row { char place[max_name + 1], covers[max_name + 1]; okm_uptr n, c; };
+    const okm_uptr bytes = of.count * sizeof(row);
+    auto* const all = static_cast<row*>(of.count == 0 ? nullptr : kal_alloc(bytes, alignof(row)));
+    if (all == nullptr) { if (of.count != 0) wrong_ = kal_err_no_memory; return; }
+    for (kal_uintptr i = 0; i < of.count; ++i) {
+        all[i].place[0] = all[i].covers[0] = '\0';
+        all[i].n = all[i].c = 0;
+        if (!failed(sys(nr_fcntl, of.grants[i], f_getpath, reinterpret_cast<okm_long>(all[i].place)))) all[i].n = length(all[i].place);
+    }
+    const auto within = [](const char* what, const char* in, okm_uptr n) {
+        if (n == 0 || what[n] != '/') return false;
+        while (n != 0 && what[n - 1] == in[n - 1]) --n;
+        return n == 0;
+    };
+    for (kal_uintptr i = 0; i < of.count; ++i) {
+        const kal_preopen& own = of.given[i];
+        kal_uintptr above = of.count;     // the grant whose name holds this one's, the longest
+        okm_uptr    named = 0;            // that name, without its last `/'
+        for (kal_uintptr k = 0; k < of.count; ++k) {
+            okm_uptr n = of.given[k].len;
+            if (n > 0 && of.given[k].name[n - 1] == '/') --n;
+            if (n >= own.len || own.name[n] != '/' || (above != of.count && n <= named)) continue;
+            okm_uptr c = 0;
+            while (c < n && of.given[k].name[c] == own.name[c]) ++c;
+            if (c == n) above = k, named = n;
+        }
+        if (above == of.count || all[above].n == 0 || all[above].n + own.len - named > max_name) continue;
+        char* const at = all[i].covers;
+        copy(at, all[above].place, all[above].n);
+        copy(at + all[above].n, own.name + named, own.len - named);
+        at[all[above].n + own.len - named] = '\0';
+        if (holds_another(at, of.grants[i])) all[i].c = length(at);
+        else at[0] = '\0';
+    }
+    const auto writes = [&](kal_uintptr k) { return (of.rights[k] & rights::read_only) == 0; };
+    // No directory on the way to `path' from the longest written one that holds it is moved away. False: none is written.
+    const auto stays = [&](char* path, okm_uptr length_of_it) {
+        okm_uptr most = 0;
+        for (kal_uintptr k = 0; k < of.count; ++k)
+            if (writes(k) && all[k].n > most && all[k].n < length_of_it && within(path, all[k].place, all[k].n)) most = all[k].n;
+        if (most == 0) return false;
+        for (okm_uptr n = most + 1; n < length_of_it; ++n)
+            if (path[n] == '/') { path[n] = '\0'; put("(deny file-write-unlink (literal "); quoted(path); put("))\n"); path[n] = '/'; }
+        return true;
+    };
+    for (okm_uptr last = 0;;) {
         okm_uptr next = max_name + 1;
-        for (kal_uintptr i = 0; i < of.count; ++i)
-            if (place(i, path)) if (const okm_uptr n = length(path); n > last && n < next) next = n;
-        if (next > max_name) return;
+        for (kal_uintptr i = 0; i < of.count; ++i) {
+            if (all[i].n > last && all[i].n < next) next = all[i].n;
+            if (all[i].c > last && all[i].c < next) next = all[i].c;
+        }
+        if (next > max_name) break;
         last = next;
         for (kal_uintptr i = 0; i < of.count; ++i) {
-            if (!place(i, path) || length(path) != next) continue;
-            okm_uptr within = 0;          // the longest written directory above it
+            if (all[i].c != next) continue;
+            // Each by its name: `file*' here leaves standing what an earlier rule allowed by a narrower one (measured).
+            put("(deny file-read* file-write* file-test-existence file-map-executable file-ioctl file-link process-exec* network*"); beneath(all[i].covers); put(")\n");
+            stays(all[i].covers, next);
+        }
+        for (kal_uintptr i = 0; i < of.count; ++i) {
+            if (all[i].n != next) continue;
+            char* const path = all[i].place;
+            bool hidden = false, differs = false;
             for (kal_uintptr k = 0; k < of.count; ++k) {
-                if ((of.rights[k] & rights::read_only) || !place(k, whole)) continue;
-                const okm_uptr n = length(whole);
-                if (n < next && n > within && path[n] == '/' && begins(whole, n)) within = n;
+                hidden  = hidden || (all[k].c != 0 && all[k].c <= next && (within(path, all[k].covers, all[k].c) || same(path, all[k].covers)));
+                differs = differs || (writes(k) != writes(i) && all[k].n < next && within(path, all[k].place, all[k].n));
             }
-            if (within == 0) continue;
-            if ((of.rights[i] & rights::read_only) == 0) { put("(allow file-write* file-ioctl"); beneath(path); put(")\n"); continue; }
-            put("(deny file-write* file-link"); beneath(path); put(")\n");
-            for (okm_uptr n = within + 1; n < next; ++n)
-                if (path[n] == '/') { path[n] = '\0'; put("(deny file-write-unlink (literal "); quoted(path); put("))\n"); path[n] = '/'; }
+            if (hidden) {
+                put("(allow file-read* file-test-existence file-map-executable process-exec* network*"); beneath(path); put(")\n");
+                put("(allow file-read-metadata file-test-existence"); above(path); put(")\n");
+            }
+            if (writes(i) && (hidden || differs)) { put("(allow file-write* file-ioctl"); beneath(path); put(")\n"); }
+            if (!writes(i) && differs) { put("(deny file-write* file-link"); beneath(path); put(")\n"); stays(path, next); }
         }
     }
+    kal_free(all, bytes, alignof(row));
 }
 
 void rules::confine(const asked& of) {
@@ -192,13 +273,13 @@ void rules::confine(const asked& of) {
         put("(allow file-write* file-ioctl");
         each(true, [&](const char* p) { beneath(p); });
         put(")\n");
-        parts(of);
     }
     // A connection at a name (clause 7.22) in a directory it was given.
     if (of.count > 0) {
         put("(allow network-outbound network-bind network-inbound");
         each(false, [&](const char* p) { beneath(p); });
         put(")\n");
+        parts(of);
     }
 }
 
