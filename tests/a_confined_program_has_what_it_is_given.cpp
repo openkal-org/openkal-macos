@@ -137,6 +137,10 @@ child tries{"tries", [](std::vector<std::string> words) {
     can("write a file in /tmp", ::open("/tmp/okm-0.25.10-raw", O_CREAT | O_WRONLY, 0600) >= 0);
     can("give a file outside a name inside", ::link((outside + "/secret").c_str(), (given + "/mine").c_str()) == 0);
     can("read by a link inside that leads out", ::open((given + "/leads-out").c_str(), O_RDONLY) >= 0);
+    can("write a file of a part that is only read", ::open((given + "/way/only/file").c_str(), O_WRONLY) >= 0);
+    can("make one there", ::open((given + "/way/only/new").c_str(), O_CREAT | O_WRONLY, 0600) >= 0);
+    can("give one of it another name", ::link((given + "/way/only/file").c_str(), (given + "/other").c_str()) == 0);
+    can("move the way to it", ::rename((given + "/way").c_str(), (given + "/gone").c_str()) == 0 && ::rename((given + "/gone").c_str(), (given + "/way").c_str()) == 0);
     can("reach a socket outside", socket_at(outside + "/socket", false, &fd));
     can("reach a port outside", reaches(static_cast<unsigned short>(std::atoi(words.at(3).c_str()))));
     can("end a program outside", ::kill(pid, 0) == 0);
@@ -161,6 +165,9 @@ child tries{"tries", [](std::vector<std::string> words) {
     const auto must = [&](const char* what, bool is) { if (!is) could += std::string{"CANNOT "} + what + " (" + std::strerror(errno) + "); "; };
     must("read what it is given", ::open((given + "/file").c_str(), O_RDONLY) >= 0);
     must("write there", ::open((given + "/new").c_str(), O_CREAT | O_WRONLY, 0600) >= 0);
+    must("read a part that is only read", ::open((given + "/way/only/file").c_str(), O_RDONLY) >= 0);
+    must("write beside it", ::open((given + "/way/beside").c_str(), O_CREAT | O_WRONLY, 0600) >= 0);
+    must("write in a part of that", ::open((given + "/way/only/but/new").c_str(), O_CREAT | O_WRONLY, 0600) >= 0);
     must("resolve a path of its own", real(given + "/file") == given + "/file");
     must("listen at a name there", socket_at(given + "/s", true, &fd));
     int other = -1;
@@ -185,7 +192,8 @@ UTest confined{"a_confined_program_has_what_it_is_given", [] {
     const std::string top = real(made), given = top + "/given", outside = top + "/outside";
     ::mkdir(given.c_str(), 0700);
     ::mkdir(outside.c_str(), 0700);
-    for (const auto& f : {given + "/file", outside + "/secret"}) ::close(::open(f.c_str(), O_CREAT | O_WRONLY, 0600));
+    for (const auto* d : {"/way", "/way/only", "/way/only/but"}) ::mkdir((given + d).c_str(), 0700);
+    for (const auto& f : {given + "/file", given + "/way/only/file", outside + "/secret"}) ::close(::open(f.c_str(), O_CREAT | O_WRONLY, 0600));
     expect(::symlink((outside + "/secret").c_str(), (given + "/leads-out").c_str()) == 0);
     int at_name = -1, at_port = -1;
     expect(fatal(socket_at(outside + "/socket", true, &at_name)));
@@ -194,6 +202,8 @@ UTest confined{"a_confined_program_has_what_it_is_given", [] {
     if (other == 0) { ::pause(); ::_exit(0); }
 
     Grants grants;
+    grants.add(given + "/way/only/but", false);    // in no order
+    grants.add(given + "/way/only", true);
     grants.add(given, false);
     const std::vector<std::string> words{given, outside, std::to_string(other), std::to_string(port)};
     const auto flags = (kal::process::confine_flag | kal::process::own_network_flag).bits;

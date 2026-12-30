@@ -141,6 +141,36 @@ void rules::above(const char* path) {
     }
 }
 
+// A PART THAT IS ONLY READ, within a directory that is written. The later rule holds: what is written within that part again comes behind
+// it, and so the parts are taken by the length of their names. No directory between the two is moved away, for the rules are about names.
+void rules::parts(const asked& of) {
+    char path[max_name + 1], whole[max_name + 1];
+    const auto place = [&](kal_uintptr i, char* out) { return !failed(sys(nr_fcntl, of.grants[i], f_getpath, reinterpret_cast<okm_long>(out))); };
+    const auto begins = [&](const char* with, okm_uptr n) { while (n != 0 && path[n - 1] == with[n - 1]) --n; return n == 0; };
+    okm_uptr last = 0;
+    for (;;) {
+        okm_uptr next = max_name + 1;
+        for (kal_uintptr i = 0; i < of.count; ++i)
+            if (place(i, path)) if (const okm_uptr n = length(path); n > last && n < next) next = n;
+        if (next > max_name) return;
+        last = next;
+        for (kal_uintptr i = 0; i < of.count; ++i) {
+            if (!place(i, path) || length(path) != next) continue;
+            okm_uptr within = 0;          // the longest written directory above it
+            for (kal_uintptr k = 0; k < of.count; ++k) {
+                if ((of.rights[k] & rights::read_only) || !place(k, whole)) continue;
+                const okm_uptr n = length(whole);
+                if (n < next && n > within && path[n] == '/' && begins(whole, n)) within = n;
+            }
+            if (within == 0) continue;
+            if ((of.rights[i] & rights::read_only) == 0) { put("(allow file-write* file-ioctl"); beneath(path); put(")\n"); continue; }
+            put("(deny file-write* file-link"); beneath(path); put(")\n");
+            for (okm_uptr n = within + 1; n < next; ++n)
+                if (path[n] == '/') { path[n] = '\0'; put("(deny file-write-unlink (literal "); quoted(path); put("))\n"); path[n] = '/'; }
+        }
+    }
+}
+
 void rules::confine(const asked& of) {
     char path[max_name + 1];
     const auto each = [&](bool only_written, auto&& does) {
@@ -162,6 +192,7 @@ void rules::confine(const asked& of) {
         put("(allow file-write* file-ioctl");
         each(true, [&](const char* p) { beneath(p); });
         put(")\n");
+        parts(of);
     }
     // A connection at a name (clause 7.22) in a directory it was given.
     if (of.count > 0) {
