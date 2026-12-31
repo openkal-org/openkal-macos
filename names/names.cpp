@@ -32,6 +32,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 #include <crt_externs.h>
+#include "native.h"
 #include "ports.h"
 
 namespace okm {
@@ -264,11 +265,22 @@ ANSWERS(of_mkstemp, mkstemp) ANSWERS(of_mkostemp, mkostemp) ANSWERS(of_mkstemps,
 
 // ── programs ────────────────────────────────────────────────────────────
 
-// The variables, with those that carry this library where they are missing.
+// Whether the program at this place takes this library (native.h).
+bool takes(const char* place) {
+    unsigned char head[1024];
+    const int fd = open(place, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return true;
+    const ssize_t n = read(fd, head, sizeof head);
+    close(fd);
+    if (char* const program = n > 0 ? okm::named_by_script(reinterpret_cast<char*>(head), static_cast<unsigned long>(n)) : nullptr) return takes(program);
+    return n <= 0 || okm::takes_library(head, static_cast<unsigned long>(n));
+}
+
+// The variables, with those that carry this library where they are missing, or without the one that brings it in.
 struct Variables {
     char** all;
     char** own = nullptr;
-    explicit Variables(char* const* from) : all{const_cast<char**>(from)} {
+    Variables(char* const* from, bool library) : all{const_cast<char**>(from)} {
         char** const now = from ? const_cast<char**>(from) : *_NSGetEnviron();
         size_t n = 0;
         bool has[3] = {};
@@ -276,21 +288,25 @@ struct Variables {
             for (int i = 0; i < 3; ++i) has[i] = has[i] || strncmp(now[n], kCarried[i], strlen(kCarried[i])) == 0;
         char* const kept[3] = {g_kept[0], g_names_variable ? g_names_variable : g_kept[1], g_kept[2]};
         size_t more = 0;
-        for (int i = 0; i < 3; ++i) more += !has[i] && kept[i][0];
-        if (more == 0) return;
+        for (int i = library ? 0 : 1; i < 3; ++i) more += !has[i] && kept[i][0];
+        if (more == 0 && (library || !has[0])) return;
         own = static_cast<char**>(malloc((n + more + 1) * sizeof(char*)));
         if (!own) return;
-        memcpy(own, now, n * sizeof(char*));
-        for (int i = 0; i < 3; ++i) if (!has[i] && kept[i][0]) own[n++] = kept[i];
-        own[n] = nullptr;
+        size_t k = 0;
+        for (size_t i = 0; i < n; ++i)
+            if (library || strncmp(now[i], kCarried[0], strlen(kCarried[0])) != 0) own[k++] = now[i];
+        for (int i = library ? 0 : 1; i < 3; ++i) if (!has[i] && kept[i][0]) own[k++] = kept[i];
+        own[k] = nullptr;
         all = own;
     }
     ~Variables() { free(own); }
 };
 
-// A script's first line, where the program it names is found at another place than the kernel would look at.
+// A script's first line, where the program it names is found at another place than the kernel would look at. That program is told
+// the script by its name, or by its place where it has no library to find the name with.
 struct Script {
     char  line[1024];
+    bool  library = true;
     char* program = nullptr;
     char* word = nullptr;
     char** arguments = nullptr;
@@ -311,6 +327,7 @@ struct Script {
         for (size_t k = strlen(s); k > 0 && strchr(" \t\r", s[k - 1]); --k) s[k - 1] = '\0';
         if (*s) word = s;
         if (!At{program}.led()) { program = nullptr; return; }
+        library = takes(At{program});
         size_t count = 0;
         while (argv && argv[count]) ++count;
         arguments = static_cast<char**>(malloc((count + 4) * sizeof(char*)));
@@ -318,7 +335,7 @@ struct Script {
         size_t k = 0;
         arguments[k++] = program;
         if (word) arguments[k++] = word;
-        arguments[k++] = const_cast<char*>(named);
+        arguments[k++] = const_cast<char*>(library ? named : place);
         for (size_t i = 1; i < count; ++i) arguments[k++] = argv[i];
         arguments[k] = nullptr;
     }
@@ -328,15 +345,15 @@ struct Script {
 static int of_execve(const char* path, char* const* argv, char* const* envp) {
     if (g_count == 0 && !g_kept[0][0]) return execve(path, argv, envp);
     const At place{path};
-    const Variables with{envp};
     const Script script{place, path, argv};
+    const Variables with{envp, script.program ? script.library : takes(place)};
     return script.program ? execve(At{script.program}, script.arguments, with.all) : execve(place, argv, with.all);
 }
 static int of_posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* acts, const posix_spawnattr_t* how,
                           char* const* argv, char* const* envp) {
     const At place{path};
-    const Variables with{envp};
     const Script script{place, path, argv};
+    const Variables with{envp, script.program ? script.library : takes(place)};
     return script.program ? posix_spawn(pid, At{script.program}, acts, how, script.arguments, with.all)
                           : posix_spawn(pid, place, acts, how, argv, with.all);
 }

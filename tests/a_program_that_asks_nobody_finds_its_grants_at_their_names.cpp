@@ -138,6 +138,16 @@ child looks{"looks", [](std::vector<std::string> words) {
     pid_t pid = 0;
     int status = -1;
     must("a script", ::posix_spawn(&pid, script.c_str(), nullptr, nullptr, argv, none) == 0 && ::waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 43);
+    // The system's own programs take no library of an ordinary one: they are started without it, and are not ended by it.
+    const auto ends = [&](const char* program, const char* first, const char* second) {
+        std::string a = program, b = first, c = second;
+        char* words[] = {a.data(), b.data(), c.data(), nullptr};
+        int as = -1;
+        pid_t one = 0;
+        return ::posix_spawn(&one, program, nullptr, nullptr, words, environ) == 0 && ::waitpid(one, &as, 0) == one && WIFEXITED(as) ? WEXITSTATUS(as) : -1;
+    };
+    must("the system's shell", ends("/bin/sh", "-c", "exit 7") == 7);
+    must("a script of the system's shell", ends("/work/shell", "8", "") == 8);
     // Ports.
     int given = 0;
     const int three = listening(3000);
@@ -168,7 +178,7 @@ child looks{"looks", [](std::vector<std::string> words) {
 child begins{"begins", [](std::vector<std::string> words) {
     const auto flags = (kal::process::confine_flag | kal::process::own_network_flag).bits;
     const auto& top = words.at(0);
-    return run("looks", {words.at(1)}, {{"/work", top + "/work"}, {"/tmp", top + "/tmp"}, {"/tools", top + "/bin"}}, flags);
+    return run("looks", {words.at(1)}, {{"/work", top + "/work"}, {"/tmp", top + "/tmp"}, {"/tools", top + "/bin"}, {"/bin", "/bin"}}, flags);
 }};
 
 UTest names{"a_program_that_asks_nobody_finds_its_grants_at_their_names", [] {
@@ -185,6 +195,9 @@ UTest names{"a_program_that_asks_nobody_finds_its_grants_at_their_names", [] {
     const std::string line = "#!/tools/tool one word\n";
     (void)!::write(script, line.data(), line.size());
     ::close(script);
+    const int shell = ::open((work / "shell").c_str(), O_CREAT | O_WRONLY, 0700);
+    (void)!::write(shell, "#!/bin/sh\nexit $1\n", 18);
+    ::close(shell);
     int outside = 0;
     const int three = listening(3000), other = listening(0, &outside);
 

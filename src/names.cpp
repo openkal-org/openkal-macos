@@ -9,6 +9,7 @@
 // library finds the path as it is. What holds a program to its grants is the sandbox, which knows nothing of names.
 #include "names.h"
 #include "internal.h"
+#include "native.h"
 #include <openkal/env.h>
 
 namespace okm { extern char** g_envp; void ensure_recorded(); }
@@ -86,6 +87,24 @@ is written(const kal_preopen* grants, const okm_long* fds, kal_uintptr count, ch
     }
     out[n] = '\0';
     return what;
+}
+
+bool taken_by(okm_long base, const char* path) {
+    char head[1024];
+    const auto begins = [&](okm_long from, const char* file) -> okm_uptr {
+        const okm_long fd = sys(nr_openat, from, reinterpret_cast<okm_long>(file), o_cloexec, 0);
+        if (failed(fd)) return 0;    // it is the start's to say what is wrong with it
+        const okm_long n = sys(nr_read, fd, reinterpret_cast<okm_long>(head), sizeof head);
+        sys(nr_close, fd);
+        return failed(n) ? 0 : static_cast<okm_uptr>(n);
+    };
+    okm_uptr n = begins(base, path);
+    if (const char* const program = named_by_script(head, n)) {
+        char named[sizeof head];
+        copy(named, program, length(program) + 1);
+        n = begins(at_fdcwd, named);
+    }
+    return takes_library(reinterpret_cast<const unsigned char*>(head), n);
 }
 
 const char* own(const char* key) {

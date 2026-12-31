@@ -66,6 +66,7 @@ struct conveyance {
     const char* ports = nullptr;
     const char* library = nullptr;
     const char* names = nullptr;
+    bool        no_library = false;    // nor the one its caller has
 };
 
 bool names_preopens(const char* s, kal_uintptr n) {
@@ -193,7 +194,7 @@ struct vector {
             return names_preopens(s, l) || starts_with(s, l, kRights, kRightsLen)
                 || (c.resources && starts_with(s, l, kResources, kResourcesLen))
                 || (c.ports && starts_with(s, l, okm::ports::kOwn, sizeof okm::ports::kOwn - 1))
-                || (c.library && starts_with(s, l, okm::names::kInsert, sizeof okm::names::kInsert - 1))
+                || ((c.library || c.no_library) && starts_with(s, l, okm::names::kInsert, sizeof okm::names::kInsert - 1))
                 || (c.names && starts_with(s, l, okm::names::kNames, sizeof okm::names::kNames - 1));
         };
         kal_uintptr kept = 0;
@@ -1033,6 +1034,9 @@ int kal_process_spawn(const kal_spawn* how,
         carry.names = okm::names::own(okm::names::kNames);
         if (carry.library == nullptr && (carry.names != nullptr || carry.ports != nullptr)) carry.library = okm::names::own(okm::names::kInsert);
     }
+
+    // One that cannot have it is told the names alone: what it starts may ask openkal.
+    if (carry.library != nullptr && !okm::names::taken_by(b, p.buf)) carry.library = nullptr, carry.no_library = true;
 
     vector args, envs;
     if (!args.build(argv, argv_lens, argc)) return kal_err_no_memory;

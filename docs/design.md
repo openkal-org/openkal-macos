@@ -73,7 +73,8 @@ can reach a port of the block. Two starts may both listen at 8080.
 **Names.** The library in `names/` takes the place of the system's functions that carry a path or a port, by the loader's own
 means (`DYLD_INSERT_LIBRARIES`, `__interpose`). The system takes that variable from the programs it protects, those of `/bin` and
 `/usr/bin` among them (measured), so these and what they start find paths as they are; a shell that is installed beside the program
-does not lose it. The library is a convenience and holds nobody.
+does not lose it. Where that protection is off nothing takes it away, and the loader ends a program of the system's own interface (arm64e) that
+is told to have an ordinary library: so such a program is started without it, and is told a script by its place. The library is a convenience and holds nobody.
 
 **What it costs** (M1 Pro, macOS 15.5): a start takes 12.6 ms, where the rules before took 6.6 ms and none take 1.3 ms;
 200 grants add about 32 ms. The rules are compiled anew for each start.

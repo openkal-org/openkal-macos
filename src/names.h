@@ -17,6 +17,9 @@ const char* library();
 enum class is { nothing, where_it_lies, elsewhere };
 is written(const kal_preopen* grants, const okm_long* fds, kal_uintptr count, char* out, okm_uptr cap);
 
+// Whether the program at `path', from the directory `base', takes the library (native.h); of a script, the one its first line names.
+bool taken_by(okm_long base, const char* path);
+
 // The variable of this program's own that begins so, or null.
 const char* own(const char* key);
 
