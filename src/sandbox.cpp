@@ -158,7 +158,7 @@ okm_uptr text(int fd, bool only_read, char* out, okm_uptr cap) {
 
 void came(int fd, const char* text) {
     if (!within(fd)) return;
-    const okm_uptr n = length(text) + 1;
+    const okm_uptr said = length(text) + 1, n = said <= kLongest ? said : 1;    // one that is longer than any there is, is none
     if (n > 1) if (const library* const its = reach(); its != nullptr && confined(its)) its->consume(text);
     char* const kept = n > 1 ? static_cast<char*>(kal_alloc(n, 1)) : nullptr;
     if (kept != nullptr) copy(kept, text, n);
