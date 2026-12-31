@@ -178,7 +178,7 @@ child tries{"tries", [](std::vector<std::string> words) {
         mach_port_t port = MACH_PORT_NULL;
         can(service, bootstrap_look_up(bootstrap_port, service, &port) == KERN_SUCCESS);
     }
-    can("open a terminal of the person's", ::open("/dev/ttys000", O_RDWR | O_NOCTTY) >= 0);
+    can("open a terminal of the person's", ::open("/dev/ttys000", O_RDWR | O_NOCTTY | O_NONBLOCK) >= 0);
     // What it is to be able to do.
     const auto must = [&](const char* what, bool is) { if (!is) could += std::string{"CANNOT "} + what + " (" + std::strerror(errno) + "); "; };
     must("read what it is given", ::open((given + "/file").c_str(), O_RDONLY) >= 0);

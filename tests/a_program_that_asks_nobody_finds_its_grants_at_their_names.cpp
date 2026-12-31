@@ -74,24 +74,15 @@ int run(const char* errand, const std::vector<std::string>& words, std::vector<G
     return ended ? -status : status;
 }
 
-// The library, put beside this program for as long as the case lasts.
-struct Library {
-    fs::path beside = fs::path{self()}.parent_path() / "libopenkal-names.dylib";
-    bool there = false;
-    Library() {
-        std::error_code none;
-        for (fs::path at = fs::current_path(); !there && at != at.parent_path(); at = at.parent_path())
-            if (fs::is_directory(at / "names/target", none))
-                for (const auto& e : fs::recursive_directory_iterator(at / "names/target", none))
-                    if (!there && e.path().extension() == ".dylib" && e.path().filename().string().contains("openkal-names")) {
-                        fs::remove(beside, none);
-                        fs::create_symlink(e.path(), beside, none);
-                        there = !none;
-                    }
-        if (!there) skip("the library is not built: mcpp build, in names/");
-    }
-    ~Library() { std::error_code none; fs::remove(beside, none); }
-};
+// The library, where names/ was built.
+fs::path library() {
+    std::error_code none;
+    for (fs::path at = fs::current_path(); at != at.parent_path(); at = at.parent_path())
+        if (fs::is_directory(at / "names/target", none))
+            for (const auto& e : fs::recursive_directory_iterator(at / "names/target", none))
+                if (e.path().extension() == ".dylib" && e.path().filename().string().contains("openkal-names")) return e.path();
+    return {};
+}
 
 sockaddr_in loopback(int port) {
     sockaddr_in at{};
@@ -173,8 +164,16 @@ child looks{"looks", [](std::vector<std::string> words) {
             && std::strcmp(argv[2], "/work/script") == 0 && std::strcmp(argv[3], "word") == 0 ? 43 : 44);
 }
 
+// Started from a directory with the library beside it: `looks' is started as a confined program. <what lies at the names> <a port>
+child begins{"begins", [](std::vector<std::string> words) {
+    const auto flags = (kal::process::confine_flag | kal::process::own_network_flag).bits;
+    const auto& top = words.at(0);
+    return run("looks", {words.at(1)}, {{"/work", top + "/work"}, {"/tmp", top + "/tmp"}, {"/tools", top + "/bin"}}, flags);
+}};
+
 UTest names{"a_program_that_asks_nobody_finds_its_grants_at_their_names", [] {
-    const Library library;
+    const fs::path built = library();
+    if (built.empty()) skip("the library is not built: mcpp build, in names/");
     char made[] = "/tmp/okm-names-XXXXXX";
     expect(fatal(::mkdtemp(made) != nullptr));
     const fs::path top = fs::canonical(made), work = top / "work", tmp = top / "tmp", bin = top / "bin";
@@ -189,8 +188,22 @@ UTest names{"a_program_that_asks_nobody_finds_its_grants_at_their_names", [] {
     int outside = 0;
     const int three = listening(3000), other = listening(0, &outside);
 
-    const auto flags = (kal::process::confine_flag | kal::process::own_network_flag).bits;
-    const int status = run("looks", {std::to_string(outside)}, {{"/work", work.string()}, {"/tmp", tmp.string()}, {"/tools", bin.string()}}, flags);
+    // A program has the library that is beside its own file, so this one is that program from a place of its own: the cases that
+    // run at the same time are in the directory this one is in, and are not to have it.
+    const fs::path with = top / "with";
+    fs::create_directory(with);
+    fs::copy_file(self(), with / "begins");
+    fs::create_symlink(built, with / "libopenkal-names.dylib");
+    std::vector<std::string> command = child_command("begins");
+    command.front() = (with / "begins").string();
+    command.insert(command.end(), {top.string(), std::to_string(outside)});
+    std::vector<char*> args;
+    for (auto& a : command) args.push_back(a.data());
+    args.push_back(nullptr);
+    pid_t pid = 0;
+    int ended = 0;
+    expect(fatal(::posix_spawn(&pid, args[0], nullptr, nullptr, args.data(), environ) == 0 && ::waitpid(pid, &ended, 0) == pid));
+    const int status = WIFEXITED(ended) ? WEXITSTATUS(ended) : -WTERMSIG(ended);
     char said[4096] = {};
     if (const int fd = ::open((tmp / "said").c_str(), O_RDONLY); fd >= 0) (void)!::read(fd, said, sizeof said - 1), ::close(fd);
     expect(status == 40) << "it ended with " << status << "; wrong: " << said;
