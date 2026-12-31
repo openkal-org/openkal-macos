@@ -27,6 +27,9 @@ The [design notes](design.md#what-a-confined-program-may-do) say what such a pro
 **A directory that may only be read takes no place in the table of what is kept of a tree** (`src/rights.cpp`). The table has 64, for
 a record and for a tree that does not change; the 65th directory of a start that is only read was refused, or came without its rights.
 
+**A start gives 128 directories at most** (`kal_process_limits`), where it was 64: this system shows a directory at no other name than its
+own, so whoever makes an environment gives one that lies elsewhere at both of its names.
+
 ## What 0.25.9 adds (openkal 0.27.6)
 
 It is built over openkal 0.27.4 and 0.27.5 as well: what 0.27.6 added is declared in `src/interface.h`.

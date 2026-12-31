@@ -44,7 +44,7 @@ namespace {
 struct Pair { const char* name; size_t name_len; const char* place; size_t place_len; };
 Pair   g_pairs[256];
 size_t g_count;
-char   g_text[32768];                   // the value of KAL_NAMES, kept: a program may change its variables
+char   g_text[65536];                   // the value of KAL_NAMES, kept: a program may change its variables
 char   g_kept[3][PATH_MAX + 64];        // the variables a started program is to have, whole
 char*  g_names_variable;
 

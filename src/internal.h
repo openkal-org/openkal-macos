@@ -18,7 +18,7 @@ inline bool message_conn(okm_uptr h) { return (h & kMessageConn) != 0; }
 inline okm_uptr conn_word(okm_uptr h) { return h & ~kMessageConn; }
 
 // The most directories one start gives, and the most a program takes over (process.cpp, fs.cpp).
-inline constexpr kal_uintptr kMaxGrants = 64;
+inline constexpr kal_uintptr kMaxGrants = 128;
 
 // fs.cpp: the properties of the volume a descriptor is on.
 kal_uintptr volume_props_of(int fd);

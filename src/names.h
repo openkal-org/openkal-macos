@@ -7,7 +7,7 @@ namespace okm::names {
 
 constexpr char kInsert[] = "DYLD_INSERT_LIBRARIES=";
 constexpr char kNames[]  = "KAL_NAMES=";
-constexpr okm_uptr kMost = 32768;
+constexpr okm_uptr kMost = 65536;
 
 // The library's own name, or null where this program came without one. It stands beside the program's image, or in the
 // directory `lib' beside that one's.
