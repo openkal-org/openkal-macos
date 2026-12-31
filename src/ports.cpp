@@ -25,12 +25,12 @@ namespace {
 using namespace okm;
 
 constexpr unsigned kLowest = 24576, kBlocks = 256;     // below what the kernel hands out (49152 and up)
-constexpr okm_u32  kDatagram = 1u << 16, kAny = 1u << 17;
+constexpr okm_u32  kDatagram = 1u << 16, kAny = 1u << 17, kRefused = 1u << 18;
 constexpr okm_long kExclusive = 2, kAtOnce = 4;        // LOCK_EX, LOCK_NB
 
 struct owner { okm_u32 pid, begun; };
 struct table {
-    okm_u32 asked[ports::kEach];        // the number asked for; kAny where the caller asked for none
+    okm_u32 asked[ports::kEach];        // the number asked for; kAny where the caller asked for none; kRefused, see `refused'
 };
 
 struct record { okm_u32 flags, status, xstatus, pid; okm_u32 rest[26]; okm_u64 start_sec, start_usec; };
@@ -146,6 +146,19 @@ void to_the_loopback(ksockaddr_storage& at) {
     else reinterpret_cast<unsigned char*>(reinterpret_cast<ksockaddr_in6*>(&at)->addr)[15] = 1;
 }
 
+// WHETHER THE SYSTEM LETS NOBODY LISTEN AT A PORT ITS RULES ALLOW. Of the ports a rule of `network-inbound' names, about one in seven is
+// refused all the same (EPERM of `listen', and of receiving a datagram): always the same numbers, whatever else the rules say, by either family
+// (measured, macOS 15.5). Binding and connecting are not concerned. A rule for every port would be held to, but it lets a program
+// listen without binding, at any address. So a port is tried by a socket of its own before it is somebody's.
+bool refused(unsigned p) {
+    const okm_long fd = sys(nr_socket, af_inet, sock_stream, ipproto_tcp);
+    if (failed(fd)) return false;
+    const ksockaddr_storage at = loopback(p);
+    const bool is = !failed(sys(nr_bind, fd, reinterpret_cast<okm_long>(&at), sizeof(ksockaddr_in))) && sys(nr_listen, fd, 1) == -e_perm;
+    sys(nr_close, fd);
+    return is;
+}
+
 }  // namespace
 
 namespace okm::ports {
@@ -227,7 +240,9 @@ okm_long bind(okm_long fd, ksockaddr_storage& at, okm_u32 len, bool datagram) {
         for (unsigned i = 0; i < kEach; ++i) {
             okm_u32 has = __atomic_load_n(&g_table->asked[i], __ATOMIC_ACQUIRE);
             if (round == 0 ? number == 0 || has != wanted : round == 1 ? has != 0 : false) continue;
+            if (has == kRefused) continue;
             if (round == 2 && has != 0 && number != 0 && !(has & kAny) && (has & kDatagram) != of) continue;
+            if (has == 0 && refused(g_first + i)) { __atomic_store_n(&g_table->asked[i], kRefused, __ATOMIC_RELEASE); continue; }
             *port = to_net_port(g_first + i);
             const okm_long r = call();
             if (r == -e_addrinuse) { if (round == 0) return r; continue; }

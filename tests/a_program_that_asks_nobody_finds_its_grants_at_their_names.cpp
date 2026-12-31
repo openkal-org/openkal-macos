@@ -156,6 +156,13 @@ child looks{"looks", [](std::vector<std::string> words) {
     must("listen at 3000, which somebody outside has", three >= 0);
     must("reach it", reaches(3000));
     must("listen at any", listening(0, &given) >= 0 && given > 0);
+    // The system refuses one port in seven that its rules allow: no program meets such a one.
+    bool many = true;
+    for (int i = 0; i < 20; ++i) {
+        int one = 0;
+        many = listening(0, &one) >= 0 && reaches(one) && many;
+    }
+    must("listen at twenty more, and reach each", many);
     must("reach that", reaches(given));
     int named = 0;
     sockaddr_in at{};

@@ -9,7 +9,8 @@ the grants: such a program ended other programs, read their variables, and reach
 starts programs (measured on macOS 15.5). They are now a list of what is allowed, and `KAL_PROCESS_PROP_CONFINE_PROGRAMS` is stated.
 
 **A network of a program's own** (`KAL_SPAWN_OWN_NETWORK`, `src/ports.cpp`): 32 ports of the loopback are set aside for a start.
-Its programs listen and connect at the ports they were written with, and find each other alone.
+Its programs listen and connect at the ports they were written with, and find each other alone. The system refuses about one port in
+seven its own rules allow (`listen` answers EPERM, always for the same numbers; macOS 15.5): such a port is passed over, so a start has some 27.
 
 **Grants at the names they were given under, for most programs** (`src/names.cpp`, `names/`): a library that is loaded into a
 started program leads its paths to the grants. A program that is not linked with the system's library, or that the system lets load
