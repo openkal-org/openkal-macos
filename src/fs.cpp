@@ -4,6 +4,7 @@
 #include "handle.h"
 #include "lent.h"
 #include "rights.h"
+#include "sandbox.h"
 #include <openkal/fs.h>
 #include <openkal/memory.h>
 
@@ -611,6 +612,7 @@ int kal_fs_open_dir(kal_dir base, const char* name, kal_uintptr len, kal_dir* ou
         okm::sys(okm::nr_close, fd);
         return kal_err_no_memory;
     }
+    okm::vouch::derived(b, static_cast<int>(fd));
     if (rights) asked(b, true, name, len);
     *out = kal_dir{ okm::pack(static_cast<int>(fd)) };
     return kal_ok;
@@ -669,6 +671,7 @@ void okm_fs_close_dir(kal_dir d) {
     if (fd < 0) return;
     listings_end(d.h);
     okm::rights::forget(fd);
+    okm::vouch::forget(fd);
     okm::release(d.h);
 }
 
@@ -1396,6 +1399,7 @@ int kal_fs_dir_attenuate(kal_dir d, const kal_dir_rights* rights, kal_dir* out) 
     int nfd = -1;
     const int e = okm::rights::attenuate(fd, static_cast<okm_u32>(rights->flags), record, &nfd);
     if (e != kal_ok) return e;
+    okm::vouch::derived(fd, nfd);
     *out = kal_dir{ okm::pack(nfd) };
     return kal_ok;
 }

@@ -47,8 +47,7 @@ constexpr char kHeld[] =
     "(allow mach-lookup (global-name \"com.apple.system.opendirectoryd.libinfo\")"
     " (global-name \"com.apple.system.opendirectoryd.membership\")"
     " (global-name \"com.apple.system.notification_center\") (global-name \"com.apple.system.logger\")"
-    " (global-name \"com.apple.logd\") (global-name \"com.apple.bsd.dirhelper\")"
-    " (global-name \"com.apple.trustd\") (global-name \"com.apple.trustd.agent\"))\n"
+    " (global-name \"com.apple.logd\") (global-name \"com.apple.bsd.dirhelper\"))\n"
     "(allow ipc-posix-shm-read* (ipc-posix-name \"apple.shm.notification_center\"))\n"
     // Memory and marks between programs of one sandbox have no name outside of it here; these are by a name.
     "(allow ipc-posix-sem) (allow ipc-posix-shm-read* ipc-posix-shm-write* (ipc-posix-name-regex #\"^/openkal[.]\"))\n"
@@ -87,7 +86,9 @@ constexpr char kNoNetwork[] =
     "(deny network-bind (local ip \"*:*\"))\n"
     "(deny network-inbound (local ip \"*:*\"))\n";
 
-// The services a program on the network asks for a host's address and for the network's settings.
+// The services a program on the network asks for a host's address and for the network's settings; and the one that judges a
+// certificate. That one fetches what the certificate names, from any address: a program with no network, or one of its own, had
+// the network through it (measured: it reached the loopback).
 constexpr char kNetwork[] =
     "(allow network-outbound (remote ip \"*:*\")) (allow network-bind (local ip \"*:*\"))"
     " (allow network-inbound (local ip \"*:*\"))\n"
@@ -95,7 +96,8 @@ constexpr char kNetwork[] =
     "(allow file-read* (literal \"/private/etc/resolv.conf\") (literal \"/private/var/run/resolv.conf\")"
     " (literal \"/etc/resolv.conf\") (literal \"/var/run/resolv.conf\"))\n"
     "(allow mach-lookup (global-name \"com.apple.SystemConfiguration.configd\")"
-    " (global-name \"com.apple.dnssd.service\") (global-name \"com.apple.networkd\"))\n";
+    " (global-name \"com.apple.dnssd.service\") (global-name \"com.apple.networkd\")"
+    " (global-name \"com.apple.trustd\") (global-name \"com.apple.trustd.agent\"))\n";
 
 bool same(const char* a, const char* b) { while (*a != '\0' && *a == *b) ++a, ++b; return *a == *b; }
 // Whether the directory at `path' is another than `held', and holds anything; then `path' becomes the name the kernel has for it.
@@ -310,6 +312,14 @@ void rules::confine(const asked& of) {
     // And by what it is vouched for later (sandbox.h, `vouch').
     put("(allow file-read* file-test-existence file-map-executable process-exec* (extension \"com.apple.app-sandbox.read\" \"com.apple.app-sandbox.read-write\"))\n"
         "(allow file-write* file-ioctl network-outbound network-bind network-inbound (extension \"com.apple.app-sandbox.read-write\"))\n");
+    // The terminal it is started at. It has it open; the rules ask at each change of its mode all the same, by the terminal's name.
+    for (int i = 0; of.streams != nullptr && i < 3; ++i) {
+        alignas(8) unsigned char mode[72];       // a `struct termios', which a terminal alone gives (TIOCGETA)
+        if (of.streams[i] < 0 || failed(sys(nr_ioctl, of.streams[i], 0x40487413, reinterpret_cast<okm_long>(mode)))
+            || failed(sys(nr_fcntl, of.streams[i], f_getpath, reinterpret_cast<okm_long>(path))))
+            continue;
+        put("(allow file-read* file-write-data file-ioctl file-test-existence (literal "); quoted(path); put("))\n");
+    }
     // A connection at a name (clause 7.22) in a directory it was given.
     if (of.count > 0) {
         put("(allow network-outbound network-bind network-inbound");
@@ -333,8 +343,15 @@ void rules::only_ports(unsigned first) {
 int rules::write(const asked& of) {
     if (of.confined) confine(of);
     else put("(version 1)\n(allow default)\n");
+    // Whatever else it may do at a terminal: what is typed there is for whoever reads it next, the person's shell.
+    if (of.confined) put("(deny file-ioctl (ioctl-command TIOCSTI))\n");
+    if (of.confined) {
+        char ours[64];
+        ports::directory(ours);
+        put("(deny file-write* file-link (subpath "); quoted(ours); put("))\n");
+    }
     if (of.library != nullptr) { put("(allow file-read* file-test-existence file-map-executable (literal "); quoted(of.library); put("))\n"); }
-    if (of.table != nullptr)   { put("(allow file-read* file-write* file-test-existence (literal "); quoted(of.table); put("))\n"); }
+    if (of.table != nullptr)   { put("(allow file-read* file-write-data file-test-existence (literal "); quoted(of.table); put("))\n"); }
     if (of.no_network) put(kNoNetwork);
     else if (of.ports != 0) { put(kNoNetwork); only_ports(of.ports); }
     else if (of.confined) put(kNetwork);

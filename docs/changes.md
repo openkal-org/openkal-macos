@@ -25,9 +25,11 @@ Mended:
 The [design notes](design.md#what-a-confined-program-may-do) say what such a program does not have, and what it costs.
 
 **A directory a confined program is sent is of use to it** (`src/sandbox.cpp`, `vouch`; `KAL_CONN_PROP_DIRS_CONFINED`). The sandbox asks at
-each name whether the program may reach it, whoever opened the directory. The sender now adds what lets the receiver, where the
-receiver is confined and could not otherwise: an extension of the sandbox, as the system's own panel for choosing a file hands over.
-It lasts until the program ends. A message to any other program is as it was.
+each name whether the program may reach it, whoever opened the directory. A message with a directory now has with it what lets a confined
+program use it: an extension of the sandbox, as the system's own panel for choosing a file hands over, which lasts until the program ends.
+Whoever opened the directory adds it, and nobody else: a program that passes a directory on passes on what came with it. A confined program
+can open the top of all files and send that, so one that vouched for what it was sent gave whoever sent it the whole computer.
+A program of an earlier version takes no message with a directory from one of this.
 
 **A directory that may only be read takes no place in the table of what is kept of a tree** (`src/rights.cpp`). The table has 64, for
 a record and for a tree that does not change; the 65th directory of a start that is only read was refused, or came without its rights.

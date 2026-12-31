@@ -23,9 +23,6 @@ inline constexpr kal_uintptr kMaxGrants = 128;
 // fs.cpp: the properties of the volume a descriptor is on.
 kal_uintptr volume_props_of(int fd);
 
-// channel.cpp: this program becomes the one the kernel names to the other end of a local socket.
-void used(int fd);
-
 // net.cpp: a local socket that listens at a name in a directory, or is connected to whoever listens there, as
 // a packed word. A connect waits at most `ns' (0: as long as it lasts), and answers kal_err_again after it.
 int listen_at(kal_dir base, const char* name, kal_uintptr len, kal_uintptr& out);
@@ -76,9 +73,12 @@ int okm_channel_send(kal_conn c, const void* bytes, kal_uintptr len, const kal_h
 // For the queue (event.cpp), which waits in no call. The bytes a message is on the socket; what follows the
 // first `moved' of them, at most `room' bytes with its descriptors; and what the next message to receive
 // is of which `there' bytes have come, 0 where that is to be found out by receiving it.
-kal_uintptr okm_channel_size(kal_uintptr len, kal_uintptr count);
+// What goes with its directories (sandbox.h) is made with the first part, and is the caller's to release.
+struct okm_texts { char* at = nullptr; kal_uintptr len = 0; };
+void okm_texts_release(okm_texts* with);
+kal_uintptr okm_channel_size(kal_uintptr len, kal_uintptr count, const okm_texts& with);
 int okm_channel_send_part(kal_conn c, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count,
-                          kal_uintptr room, kal_uintptr* moved);
+                          okm_texts* with, kal_uintptr room, kal_uintptr* moved);
 kal_uintptr okm_channel_next(kal_conn c, kal_uintptr there);
 int okm_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* len,
                         kal_handle* handles, kal_uintptr slots, kal_uintptr* count);

@@ -16,6 +16,8 @@
 #include "internal.h"
 #include "loader.h"
 #include "sandbox.h"
+#include "handle.h"
+#include <openkal/memory.h>
 #include <openkal/types.h>
 #include <openkal/time.h>
 
@@ -81,7 +83,6 @@ struct library {
 };
 constexpr const char* kReads = "com.apple.app-sandbox.read";
 constexpr const char* kWrites = "com.apple.app-sandbox.read-write";
-constexpr int kOfAPath = 1 | 0x40000000;   // what follows is a path; and nothing is written to the system's log
 
 const library* reach() {
     static library its;
@@ -106,13 +107,50 @@ bool place(int fd, char (&path)[max_name + 1]) { return !failed(sys(nr_fcntl, fd
 
 }  // namespace
 
-bool wanted(int pid, int fd, bool only_read) {
-    const library* const its = reach();
-    char path[max_name + 1];
-    return its != nullptr && place(fd, path) && its->check(pid, only_read ? "file-read-data" : "file-write-data", kOfAPath, path) != 0;
+namespace {
+
+// WHOSE A DIRECTORY IS, by its descriptor: 0, this program's, which opened it; 1, another's, and no text came with it; otherwise
+// another's, and its text is at that place less two.
+constexpr int kTexts = 1024;
+unsigned short g_whose[kMaxDescriptor];
+char*          g_texts[kTexts];
+volatile bool  g_any = false;          // whether there is one of another's: until then every operation pays this test
+volatile int   g_held = 0;
+struct lock {
+    lock() { while (__atomic_exchange_n(&g_held, 1, __ATOMIC_ACQUIRE)) relax(); }
+    ~lock() { __atomic_store_n(&g_held, 0, __ATOMIC_RELEASE); }
+};
+bool within(int fd) { return fd >= 0 && fd < kMaxDescriptor; }
+
+void none_left(int fd) {
+    if (const int at = g_whose[fd] - 2; at >= 0) {
+        kal_free(g_texts[at], length(g_texts[at]) + 1, 1);
+        g_texts[at] = nullptr;
+    }
+    g_whose[fd] = 0;
 }
 
+// Whether this program is itself held by rules, which it is from its start or never.
+bool confined(const library* its) {
+    static int known;                      // 0 not asked yet, 1 it is not, 2 it is
+    int now = __atomic_load_n(&known, __ATOMIC_ACQUIRE);
+    if (now == 0) __atomic_store_n(&known, now = its->check(static_cast<int>(sys(nr_getpid)), nullptr, 0) != 0 ? 2 : 1, __ATOMIC_RELEASE);
+    return now == 2;
+}
+
+}  // namespace
+
 okm_uptr text(int fd, bool only_read, char* out, okm_uptr cap) {
+    if (g_any && within(fd)) {
+        const lock one;
+        if (g_whose[fd] != 0) {
+            const char* const its = g_whose[fd] >= 2 ? g_texts[g_whose[fd] - 2] : nullptr;
+            const okm_uptr n = its != nullptr ? length(its) + 1 : 0;
+            if (n == 0 || n > cap) return 0;
+            copy(out, its, n);
+            return n;
+        }
+    }
     const library* const its = reach();
     char path[max_name + 1];
     char* const issued = its != nullptr && place(fd, path) ? its->issue(only_read ? kReads : kWrites, path, 0) : nullptr;
@@ -123,7 +161,36 @@ okm_uptr text(int fd, bool only_read, char* out, okm_uptr cap) {
     return n <= cap ? n : 0;
 }
 
-void taken(const char* text) { if (const library* const its = reach(); its != nullptr) its->consume(text); }
+void came(int fd, const char* text) {
+    if (!within(fd)) return;
+    const okm_uptr n = length(text) + 1;
+    if (n > 1) if (const library* const its = reach(); its != nullptr && confined(its)) its->consume(text);
+    char* const kept = n > 1 ? static_cast<char*>(kal_alloc(n, 1)) : nullptr;
+    if (kept != nullptr) copy(kept, text, n);
+    int at = -1;
+    {
+        const lock one;
+        none_left(fd);
+        g_whose[fd] = 1;
+        for (int i = 0; kept != nullptr && i < kTexts && at < 0; ++i) if (g_texts[i] == nullptr) at = i;
+        if (at >= 0) g_texts[at] = kept, g_whose[fd] = static_cast<unsigned short>(at + 2);
+        g_any = true;
+    }
+    if (kept != nullptr && at < 0) kal_free(kept, n, 1);
+}
+
+void derived(int from, int to) {
+    if (!g_any || !within(from) || !within(to)) return;
+    const lock one;
+    none_left(to);
+    if (g_whose[from] != 0) g_whose[to] = 1;
+}
+
+void forget(int fd) {
+    if (!g_any || !within(fd)) return;
+    const lock one;
+    none_left(fd);
+}
 
 }  // namespace vouch
 

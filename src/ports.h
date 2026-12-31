@@ -11,11 +11,13 @@ constexpr char     kOwn[] = "KAL_OWN_PORTS=";
 // The ports of one start, in the program that starts it.
 struct block {
     unsigned first = 0;
-    char     table[64] = {};            // the file that says which port is which; the started programs write it
+    char     table[64] = {};            // the file that says which port is which; the started programs write it, and no other there
     // kal_ok, or kal_err_again where every block is another start's.
     int  take();
     void belongs_to(okm_long pid);      // until then it is the caller's
 };
+
+void directory(char (&out)[64]);        // where these files are
 
 // In a program that was started so. Each is as the kernel's own answer: 0, or the negated reason.
 bool     own();                         // whether this program has such a network

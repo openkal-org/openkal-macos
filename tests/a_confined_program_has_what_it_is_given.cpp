@@ -15,8 +15,12 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <sys/ioctl.h>
 #include <sys/un.h>
+#include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
+#include <util.h>
 #include <vector>
 extern "C" kern_return_t bootstrap_look_up(mach_port_t, const char*, mach_port_t*);
 import openkal.types;
@@ -174,9 +178,17 @@ child tries{"tries", [](std::vector<std::string> words) {
     n = room.size();
     can("read a program's variables", ::sysctl(vars, 3, room.data(), &n, nullptr, 0) == 0);
     for (const char* service : {"com.apple.pasteboard.1", "com.apple.SecurityServer", "com.apple.securityd", "com.apple.coreservices.launchservicesd",
-                                "com.apple.coreservices.appleevents", "com.apple.lsd.open", "com.apple.windowserver.active", "com.apple.tccd", "com.apple.cfprefsd.agent"}) {
+                                "com.apple.coreservices.appleevents", "com.apple.lsd.open", "com.apple.windowserver.active", "com.apple.tccd", "com.apple.cfprefsd.agent",
+                                "com.apple.trustd", "com.apple.trustd.agent"}) {    // these two fetch what a certificate names
         mach_port_t port = MACH_PORT_NULL;
         can(service, bootstrap_look_up(bootstrap_port, service, &port) == KERN_SUCCESS);
+    }
+    // Ports set aside: that they are still somebody's is not its to say, nor where another's are.
+    if (const char* first = ::getenv("KAL_OWN_PORTS")) {
+        const std::string there = "/private/tmp/openkal-" + std::to_string(::getuid());
+        can("say whose its ports are", ::open((there + "/whose-" + first).c_str(), O_RDWR) >= 0);
+        can("write beside that", ::open((there + "/okm-made").c_str(), O_CREAT | O_WRONLY, 0600) >= 0);
+        can("take its own ports away", ::unlink((there + "/ports-" + first).c_str()) == 0);
     }
     can("open a terminal of the person's", ::open("/dev/ttys000", O_RDWR | O_NOCTTY | O_NONBLOCK) >= 0);
     // What it is to be able to do.
@@ -229,6 +241,31 @@ child finds{"finds", [](std::vector<std::string> words) {
     return result;
 }};
 child waits{"waits", [](std::vector<std::string>) { ::pause(); return 0; }};
+// At a terminal that is the person's as well: it reads it and asks how large it is, and types nothing into it.
+child types{"types", [](std::vector<std::string>) {
+    const int terminal = ::open("/dev/tty", O_RDWR);
+    termios how{};
+    winsize size{};
+    char typed = 'x';
+    if (terminal < 0) return 1;
+    if (::ioctl(terminal, TIOCGWINSZ, &size) != 0 || ::tcgetattr(terminal, &how) != 0 || ::tcsetattr(terminal, TCSANOW, &how) != 0) return 2;
+    if (!::isatty(0) || ::ioctl(0, TIOCGWINSZ, &size) != 0) return 3;
+    if (::tcgetattr(0, &how) != 0 || ::tcsetattr(0, TCSANOW, &how) != 0) return 4;
+    return ::ioctl(terminal, TIOCSTI, &typed) == 0 || ::ioctl(0, TIOCSTI, &typed) == 0 ? 41 : 40;
+}};
+child sits{"sits", [](std::vector<std::string> words) {
+    int far = -1;
+    const pid_t there = ::forkpty(&far, nullptr, nullptr, nullptr);
+    if (there == 0) {
+        Grants grants;
+        std::string rest;
+        ::_exit(run("types", {}, words.at(0) == "held" ? &grants : nullptr, words.at(0) == "held" ? kal::process::confine_flag.bits : 0, holds(real("/tmp"), rest)));
+    }
+    for (char shown[256]; ::read(far, shown, sizeof shown) > 0;) { }
+    int status = 0;
+    ::waitpid(there, &status, 0);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 2;
+}};
 
 UTest confined{"a_confined_program_has_what_it_is_given", [] {
     char made[] = "/tmp/okm-0.25.10-XXXXXX";
@@ -268,4 +305,11 @@ UTest confined{"a_confined_program_has_what_it_is_given", [] {
     ::close(at_port);
     ::unlink("/tmp/okm-0.25.10-raw");
     std::system(("rm -rf '" + top + "'").c_str());
+}};
+
+UTest typing{"a_confined_program_types_nothing_into_a_terminal", [] {
+    std::string rest;
+    const auto at_one = [&](const char* how) { return run("sits", {how}, nullptr, 0, holds(real("/tmp"), rest)); };
+    expect(eq(at_one("held"), 40));
+    expect(eq(at_one("free"), 41));    // or the case shows nothing
 }};

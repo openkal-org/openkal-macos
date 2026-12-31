@@ -24,6 +24,7 @@ public:
         const char*     table = nullptr;       // written by what it starts (src/ports.cpp)
         bool            confined = false, no_network = false;
         unsigned        ports = 0;
+        const okm_long* streams = nullptr;     // the three it is started with, negative where it has none
     };
     // kal_ok, kal_err_no_memory, or what the kernel answers of a grant's name.
     int write(const asked& of);

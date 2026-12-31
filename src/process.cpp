@@ -1069,9 +1069,14 @@ int kal_process_spawn(const kal_spawn* how,
     okm::rules rules;
     okm::sandbox compiled;
     if (sandboxed) {
+        const auto stream = [&](kal_uintptr given, kal_uintptr null, int own) -> okm_long {
+            return (how->flags & null) != 0 ? -1 : streams != nullptr && given != 0 ? static_cast<okm_long>(given) : own;
+        };
+        const okm_long at[3] = { stream(streams ? streams->in.h : 0, KAL_SPAWN_NULL_IN, 0), stream(streams ? streams->out.h : 0, KAL_SPAWN_NULL_OUT, 1),
+                                 stream(streams ? streams->err.h : 0, KAL_SPAWN_NULL_ERR, 2) };
         const okm::rules::asked of{ how->grants, granted, grant_rights, how->grant_count, whole,
                                     carry.library != nullptr ? inserted + sizeof okm::names::kInsert - 1 : nullptr,
-                                    own_network ? ports.table : nullptr, confine, no_network, ports.first };
+                                    own_network ? ports.table : nullptr, confine, no_network, ports.first, at };
         if (const int e = rules.write(of); e != kal_ok) return e;
         if (const int e = compiled.compile(rules.text()); e != kal_ok) return e;
     }
@@ -1202,8 +1207,6 @@ int kal_process_spawn(const kal_spawn* how,
         // CONFINED, OR OFF THE NETWORK: the rules, before the replacement; the
         // sandbox stays across it and is inherited by every program it starts.
         // A sandbox that could not be made is a start that failed.
-        // Whoever holds the other end of its streams hands it directories as one that is confined (channel.cpp).
-        if (confine) for (int i = 0; i < 3; ++i) okm::used(i);
         if (sandboxed && !compiled.apply()) {
             report.say(-okm::e_perm);
             okm::sys(okm::nr_exit, 127);

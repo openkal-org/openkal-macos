@@ -10,8 +10,8 @@
 // port of a socket is told the number. A program that comes to its sockets by neither openkal nor the
 // library that answers for it (names/) is refused every port but those of the block, and reaches nobody.
 //
-// WHOSE A BLOCK IS stands in the same file: the program it was taken for, and when that one was begun,
-// for a number is used again. A block of a program that is no more is free, unless somebody still listens in it.
+// WHOSE A BLOCK IS stands in a file beside it, which the programs of the start may not write: the program it was taken for, and when
+// that one was begun, for a number is used again. A block of a program that is no more is free, unless somebody still listens in it.
 #include "ports.h"
 #include "internal.h"
 #include "handle.h"
@@ -28,8 +28,8 @@ constexpr unsigned kLowest = 24576, kBlocks = 256;     // below what the kernel 
 constexpr okm_u32  kDatagram = 1u << 16, kAny = 1u << 17;
 constexpr okm_long kExclusive = 2, kAtOnce = 4;        // LOCK_EX, LOCK_NB
 
+struct owner { okm_u32 pid, begun; };
 struct table {
-    okm_u32 pid, begun;
     okm_u32 asked[ports::kEach];        // the number asked for; kAny where the caller asked for none
 };
 
@@ -50,22 +50,17 @@ char* number(char* o, okm_u32 v) {
     *o = '\0';
     return o;
 }
-// /private/tmp/openkal-<user>/ports-<first>
-void name_of(char (&out)[64], unsigned first) {
-    const char top[] = "/private/tmp/openkal-", part[] = "/ports-";
-    char* o = out;
-    for (const char* s = top; *s;) *o++ = *s++;
-    o = number(o, static_cast<okm_u32>(sys(nr_getuid)));
-    for (const char* s = part; *s;) *o++ = *s++;
+// /private/tmp/openkal-<user>/ports-<first>, and .../whose-<first>
+void name_of(char (&out)[64], unsigned first, bool whose = false) {
+    ports::directory(out);
+    char* o = out + length(out);
+    for (const char* s = whose ? "/whose-" : "/ports-"; *s;) *o++ = *s++;
     number(o, first);
 }
 // The directory of this person's, which nobody else writes in.
 bool directory_is_ours() {
     char name[64];
-    name_of(name, 0);
-    char* end = name + length(name);
-    while (*end != '/') --end;
-    *end = '\0';
+    ports::directory(name);
     sys(nr_mkdirat, at_fdcwd, reinterpret_cast<okm_long>(name), 0700);
     kstat64 st{};
     return !failed(sys(nr_fstatat64, at_fdcwd, reinterpret_cast<okm_long>(name), reinterpret_cast<okm_long>(&st), at_symlink_nofollow))
@@ -155,37 +150,53 @@ void to_the_loopback(ksockaddr_storage& at) {
 
 namespace okm::ports {
 
+void directory(char (&out)[64]) {
+    char* o = out;
+    for (const char* s = "/private/tmp/openkal-"; *s;) *o++ = *s++;
+    number(o, static_cast<okm_u32>(sys(nr_getuid)));
+}
+
 int block::take() {
     if (!directory_is_ours()) return kal_err_permission;
     const okm_u32 self = static_cast<okm_u32>(sys(nr_getpid));
     // Begun at a place of this program's own, so that programs that start at one moment seldom meet.
     for (unsigned i = 0; i < kBlocks; ++i) {
         const unsigned at = kLowest + ((self * 31 + i) % kBlocks) * kEach;
+        char whose[64];
+        name_of(whose, at, true);
         name_of(table, at);
-        const okm_long fd = opened(table, o_rdwr | o_creat);
+        const okm_long fd = opened(whose, o_rdwr | o_creat);
         if (failed(fd)) continue;
-        ::table was{};
+        owner was{};
         bool free = !failed(sys(nr_flock, fd, kExclusive | kAtOnce));
         if (free) {
             sys(nr_pread, fd, reinterpret_cast<okm_long>(&was), sizeof was, 0);
             free = (was.pid == 0 || begun(was.pid) != was.begun) && !in_use(at);
         }
         if (free) {
-            // The file is written anew and not emptied: a program that still has it mapped would be ended by a hole.
-            const ::table mine{ self, begun(self), {} };
+            const owner mine{ self, begun(self) };
             free = sys(nr_pwrite, fd, reinterpret_cast<okm_long>(&mine), sizeof mine, 0) == static_cast<okm_long>(sizeof mine);
         }
+        if (free) {
+            // The table is written anew and not emptied: a program that still has it mapped would be ended by a hole.
+            const okm_long its = opened(table, o_rdwr | o_creat);
+            const ::table none{};
+            free = !failed(its) && sys(nr_pwrite, its, reinterpret_cast<okm_long>(&none), sizeof none, 0) == static_cast<okm_long>(sizeof none);
+            if (!failed(its)) sys(nr_close, its);
+        }
         sys(nr_close, fd);
-        if (free) { first = at; return kal_ok; }
+        if (free) { first = at; return kal_ok; }     // where it is not after all, the block is this program's until it ends
     }
     return kal_err_again;
 }
 void block::belongs_to(okm_long pid) {
-    const okm_long fd = opened(table, o_rdwr);
+    char whose[64];
+    name_of(whose, first, true);
+    const okm_long fd = opened(whose, o_rdwr);
     if (failed(fd)) return;
-    const okm_u32 whose[2] = { static_cast<okm_u32>(pid), begun(pid) };
+    const owner its{ static_cast<okm_u32>(pid), begun(pid) };
     // One that has ended already leaves it to whoever comes next.
-    sys(nr_pwrite, fd, reinterpret_cast<okm_long>(whose), sizeof whose, 0);
+    sys(nr_pwrite, fd, reinterpret_cast<okm_long>(&its), sizeof its, 0);
     sys(nr_close, fd);
 }
 
