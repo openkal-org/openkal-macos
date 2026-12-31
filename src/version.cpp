@@ -1,5 +1,6 @@
 #include "sys.h"
 #include "internal.h"
+#include "interface.h"
 
 namespace okm { kal_uintptr event_props(); }   // event.cpp (openkal 0.27.1)
 
