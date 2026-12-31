@@ -68,7 +68,8 @@ the name as it was written, and everything else by the one the link leads to: th
 
 **Ports.** This system has one loopback. A block of 32 ports from 24576 on is taken for a start by a lock, and a file of the
 block says which of them stands for which port; the sandbox lets the start's programs bind and reach these alone. A program outside
-can reach a port of the block. Two starts may both listen at 8080.
+can reach a port of the block. Two starts may both listen at 8080. The block is the start's until its first program has ended: a
+program of it that left its unit (`setsid`) keeps the rules it began with, and a later start may be given the same block.
 
 **Names.** The library in `names/` takes the place of the system's functions that carry a path or a port, by the loader's own
 means (`DYLD_INSERT_LIBRARIES`, `__interpose`). The system takes that variable from the programs it protects, those of `/bin` and

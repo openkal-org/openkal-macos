@@ -274,7 +274,8 @@ int okm_channel_send_part(kal_conn c, const void* bytes, kal_uintptr len, const 
         if ((rights & okm::rights::recorded) != 0) return kal_err_not_supported;
         head[2 + i] |= rights << kRightsAt;
     }
-    if (*moved == 0) if (const int e = texts_for(carried, head + 2, count, with); e != kal_ok) return e;
+    // Once for a message: one of which nothing went yet is sent with those it has.
+    if (*moved == 0 && with->at == nullptr) if (const int e = texts_for(carried, head + 2, count, with); e != kal_ok) return e;
     head[1] = static_cast<kal_u32>(count | with->len << kTextsAt);
     const kiovec whole[3] = { { head, (2 + count) * sizeof(kal_u32) }, { with->at, with->len }, { const_cast<void*>(bytes), len } };
     alignas(8) unsigned char control[cmsg_space(kMaxHandles * sizeof(int))];

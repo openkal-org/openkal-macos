@@ -148,6 +148,8 @@ child looks{"looks", [](std::vector<std::string> words) {
     };
     must("the system's shell", ends("/bin/sh", "-c", "exit 7") == 7);
     must("a script of the system's shell", ends("/work/shell", "8", "") == 8);
+    // One that names itself starts nothing, and whoever started it goes on.
+    must("a script that names itself", ends("/work/ring", "", "") != 0);
     // Ports.
     int given = 0;
     const int three = listening(3000);
@@ -198,6 +200,9 @@ UTest names{"a_program_that_asks_nobody_finds_its_grants_at_their_names", [] {
     const int shell = ::open((work / "shell").c_str(), O_CREAT | O_WRONLY, 0700);
     (void)!::write(shell, "#!/bin/sh\nexit $1\n", 18);
     ::close(shell);
+    const int ring = ::open((work / "ring").c_str(), O_CREAT | O_WRONLY, 0700);
+    (void)!::write(ring, "#!/work/ring\n", 13);
+    ::close(ring);
     int outside = 0;
     const int three = listening(3000), other = listening(0, &outside);
 

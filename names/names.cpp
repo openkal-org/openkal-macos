@@ -266,13 +266,14 @@ ANSWERS(of_mkstemp, mkstemp) ANSWERS(of_mkostemp, mkostemp) ANSWERS(of_mkstemps,
 // ── programs ────────────────────────────────────────────────────────────
 
 // Whether the program at this place takes this library (native.h).
-bool takes(const char* place) {
+bool takes(const char* place, int through = 0) {
     unsigned char head[1024];
     const int fd = open(place, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return true;
     const ssize_t n = read(fd, head, sizeof head);
     close(fd);
-    if (char* const program = n > 0 ? okm::named_by_script(reinterpret_cast<char*>(head), static_cast<unsigned long>(n)) : nullptr) return takes(program);
+    // Scripts that name each other in a ring are the system's to refuse.
+    if (char* const program = n > 0 ? okm::named_by_script(reinterpret_cast<char*>(head), static_cast<unsigned long>(n)) : nullptr) return through == 8 || takes(program, through + 1);
     return n <= 0 || okm::takes_library(head, static_cast<unsigned long>(n));
 }
 
