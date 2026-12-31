@@ -69,4 +69,62 @@ int sandbox::compile(const char* rules) {
 
 bool sandbox::apply() { return g_library.apply(compiled_) == 0; }
 
+namespace vouch {
+
+namespace {
+
+struct library {
+    int       (*check)(int pid, const char* operation, int filter, ...);
+    char*     (*issue)(const char* kind, const char* path, unsigned flags);
+    long long (*consume)(const char* text);
+    void      (*release)(void* text);      // the text is of the system's allocator
+};
+constexpr const char* kReads = "com.apple.app-sandbox.read";
+constexpr const char* kWrites = "com.apple.app-sandbox.read-write";
+constexpr int kOfAPath = 1 | 0x40000000;   // what follows is a path; and nothing is written to the system's log
+
+const library* reach() {
+    static library its;
+    static int state;                      // 0 not yet, 1 being reached, 2 reached, 3 not reachable
+    for (;;) {
+        int now = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
+        if (now >= 2) return now == 2 ? &its : nullptr;
+        if (now == 0 && __atomic_compare_exchange_n(&state, &now, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            const mach_header* const sandboxes = image("/usr/lib/system/libsystem_sandbox.dylib");
+            its.check   = named<decltype(library::check)>(sandboxes, "_sandbox_check");
+            its.issue   = named<decltype(library::issue)>(sandboxes, "_sandbox_extension_issue_file");
+            its.consume = named<decltype(library::consume)>(sandboxes, "_sandbox_extension_consume");
+            its.release = named<decltype(library::release)>(image("/usr/lib/system/libsystem_malloc.dylib"), "_free");
+            const bool whole = its.check && its.issue && its.consume && its.release;
+            __atomic_store_n(&state, whole ? 2 : 3, __ATOMIC_RELEASE);
+            continue;
+        }
+        kal_time_sleep(100000u);
+    }
+}
+bool place(int fd, char (&path)[max_name + 1]) { return !failed(sys(nr_fcntl, fd, f_getpath, reinterpret_cast<okm_long>(path))); }
+
+}  // namespace
+
+bool wanted(int pid, int fd, bool only_read) {
+    const library* const its = reach();
+    char path[max_name + 1];
+    return its != nullptr && place(fd, path) && its->check(pid, only_read ? "file-read-data" : "file-write-data", kOfAPath, path) != 0;
+}
+
+okm_uptr text(int fd, bool only_read, char* out, okm_uptr cap) {
+    const library* const its = reach();
+    char path[max_name + 1];
+    char* const issued = its != nullptr && place(fd, path) ? its->issue(only_read ? kReads : kWrites, path, 0) : nullptr;
+    if (issued == nullptr) return 0;       // this program is itself held off it
+    const okm_uptr n = length(issued) + 1;
+    if (n <= cap) copy(out, issued, n);
+    its->release(issued);
+    return n <= cap ? n : 0;
+}
+
+void taken(const char* text) { if (const library* const its = reach(); its != nullptr) its->consume(text); }
+
+}  // namespace vouch
+
 }  // namespace okm

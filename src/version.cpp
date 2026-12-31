@@ -45,7 +45,8 @@ kal_uintptr kal_props(kal_u64 iface) {
     if (iface == KAL_IFACE_EVENT)    return okm::event_props();
     // A link reaches an address, and a local stream carries descriptors beside its bytes
     // (SCM_RIGHTS), the convention this system's programs share.
-    if (iface == KAL_IFACE_CONN)     return okm_net_props() | KAL_CONN_PROP_ADDRESS | KAL_CONN_PROP_STREAM_HANDLES;
+    if (iface == KAL_IFACE_CONN)     return okm_net_props() | KAL_CONN_PROP_ADDRESS | KAL_CONN_PROP_STREAM_HANDLES
+                                          | KAL_CONN_PROP_DIRS_CONFINED;   // 0.25.10: sandbox.h, `vouch'
     return 0;
 }
 

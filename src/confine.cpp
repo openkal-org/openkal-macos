@@ -307,6 +307,9 @@ void rules::confine(const asked& of) {
         each(true, [&](const char* p) { beneath(p); });
         put(")\n");
     }
+    // And by what it is vouched for later (sandbox.h, `vouch').
+    put("(allow file-read* file-test-existence file-map-executable process-exec* (extension \"com.apple.app-sandbox.read\" \"com.apple.app-sandbox.read-write\"))\n"
+        "(allow file-write* file-ioctl network-outbound network-bind network-inbound (extension \"com.apple.app-sandbox.read-write\"))\n");
     // A connection at a name (clause 7.22) in a directory it was given.
     if (of.count > 0) {
         put("(allow network-outbound network-bind network-inbound");

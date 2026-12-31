@@ -14,6 +14,11 @@
 // (openkal 0.27.4), and the receiver's handle has those: an earlier receiver
 // finds a kind it does not know.
 //
+// A DIRECTORY FOR A CONFINED PROGRAM goes with what lets that program use it (sandbox.h, `vouch'). Whether the peer needs that
+// is asked of the system, by the program that last used the peer's end. The texts are in a pipe, a descriptor after the
+// message's own, and a position of the directory's word says that there is one for it: nothing else of the message differs,
+// and a program that is not confined is never sent one.
+//
 // A MESSAGE MAY BE THERE IN PART, since the socket is a stream: where its peer
 // waits for room, or sends it through a queue that keeps its place (event.cpp).
 // One whose rest will not come, its sender ended or its send cancelled, is
@@ -30,7 +35,9 @@
 #include "internal.h"
 #include "rights.h"
 #include "lent.h"
+#include "sandbox.h"
 #include <openkal/conn.h>
+#include <openkal/process.h>
 #include <openkal/types.h>
 
 namespace {
@@ -42,7 +49,7 @@ constexpr okm_long msg_peek = 0x2, msg_ctrunc = 0x20, msg_waitall = 0x40;
 
 constexpr kal_uintptr kMaxBytes = 65536;
 constexpr kal_uintptr kMaxHandles = 64;
-constexpr kal_u32 kKindMask = 0xffu, kRightsAt = 16;   // in the message's word for a handle
+constexpr kal_u32 kKindMask = 0xffu, kVouched = 0x100u, kRightsAt = 16;   // in the message's word for a handle
 
 struct kiovec { void* base; okm_uptr len; };
 struct kmsghdr {
@@ -169,7 +176,69 @@ bool prepare(int fd) {
     return true;
 }
 
+// The program at the other end: the last that used it, which a program does when it takes an end over (`used').
+int peer(int fd) {
+    int pid = 0;
+    unsigned n = sizeof pid;
+    return okm::failed(okm::sys(okm::nr_getsockopt, fd, 0 /* SOL_LOCAL */, 2 /* LOCAL_PEERPID */, reinterpret_cast<okm_long>(&pid), reinterpret_cast<okm_long>(&n))) ? 0 : pid;
+}
+
+// What lets the peer use the directories whose words are marked, in a pipe: its end to read, or -1.
+int vouched(int fd, const int* carried, kal_u32* words, kal_uintptr count, bool made) {
+    const int pid = peer(fd);
+    if (pid <= 0 || pid == static_cast<int>(okm::sys(okm::nr_getpid))) return -1;
+    kal_stream in{}, out{};
+    bool any = false;
+    char text[okm::vouch::kLongest];
+    for (kal_uintptr i = 0; i < count; ++i) {
+        const bool only_read = (words[i] >> kRightsAt) & okm::rights::read_only;
+        if ((words[i] & kKindMask) != KAL_KIND_DIR || !okm::vouch::wanted(pid, carried[i], only_read)) continue;
+        if (made) { words[i] |= kVouched; continue; }      // the descriptors have gone with the first part
+        const okm_uptr n = okm::vouch::text(carried[i], only_read, text, sizeof text);
+        if (n == 0) continue;
+        if (!any) {
+            if (kal_process_pipe(&in, &out) != kal_ok) return -1;
+            okm::sys(okm::nr_fcntl, static_cast<okm_long>(out.h), okm::f_setfl, okm::o_nonblock);
+            any = true;
+        }
+        // What the pipe has no room for is not vouched for. A write of this size is whole or none.
+        if (okm::sys(okm::nr_write, static_cast<okm_long>(out.h), reinterpret_cast<okm_long>(text), static_cast<okm_long>(n)) == static_cast<okm_long>(n)) words[i] |= kVouched;
+    }
+    if (!any) return -1;
+    okm::sys(okm::nr_close, static_cast<okm_long>(out.h));
+    return static_cast<int>(in.h);
+}
+
+// Takes every text there is.
+void take_texts(int fd) {
+    char text[okm::vouch::kLongest];
+    okm_uptr n = 0;
+    for (;;) {
+        const okm_long r = okm::sys(okm::nr_read, fd, reinterpret_cast<okm_long>(text + n), static_cast<okm_long>(sizeof text - n));
+        if (okm::interrupted(r)) continue;
+        if (okm::failed(r) || r == 0) break;
+        n += static_cast<okm_uptr>(r);
+        for (okm_uptr k = 0; k < n; ++k) {
+            if (text[k] != '\0') continue;
+            okm::vouch::taken(text);
+            okm::copy(text, text + k + 1, n - k - 1);
+            n -= k + 1;
+            k = static_cast<okm_uptr>(-1);
+        }
+        if (n == sizeof text) break;
+    }
+    okm::sys(okm::nr_close, fd);
+}
+
 }  // namespace
+
+namespace okm {
+// To the kernel an end is its last user's, and only what reads or writes is a use.
+void used(int fd) {
+    char byte;
+    sys(29 /* recvfrom */, fd, reinterpret_cast<okm_long>(&byte), 1, msg_peek | 0x80 /* MSG_DONTWAIT */, 0, 0);
+}
+}  // namespace okm
 
 extern "C" {
 
@@ -205,7 +274,7 @@ int okm_channel_send_part(kal_conn c, const void* bytes, kal_uintptr len, const 
     if (fd < 0 || (len > 0 && bytes == nullptr) || (count > 0 && handles == nullptr)) return kal_err_invalid;
     if (len > kMaxBytes || count > kMaxHandles) return kal_err_invalid;
     kal_u32 head[2 + kMaxHandles];
-    int carried[kMaxHandles];
+    int carried[kMaxHandles + 1];
     okm::directory dirs[kMaxHandles];
     head[0] = static_cast<kal_u32>(len);
     head[1] = static_cast<kal_u32>(count);
@@ -221,17 +290,21 @@ int okm_channel_send_part(kal_conn c, const void* bytes, kal_uintptr len, const 
         if ((rights & okm::rights::recorded) != 0) return kal_err_not_supported;
         head[2 + i] |= rights << kRightsAt;
     }
+    const int texts = vouched(fd, carried, head + 2, count, *moved != 0);
+    const struct closed { int fd; ~closed() { if (fd >= 0) okm::sys(okm::nr_close, fd); } } after{ texts };
     const kiovec whole[2] = { { head, (2 + count) * sizeof(kal_u32) }, { const_cast<void*>(bytes), len } };
-    alignas(8) unsigned char control[cmsg_space(kMaxHandles * sizeof(int))];
+    alignas(8) unsigned char control[cmsg_space((kMaxHandles + 1) * sizeof(int))];
     kmsghdr m{};
     if (count > 0 && *moved == 0) {   // the descriptors go with the first part
         auto* h = reinterpret_cast<kcmsghdr*>(control);
-        h->len = cmsg_len(static_cast<unsigned>(count * sizeof(int)));
+        const kal_uintptr all = count + (texts >= 0 ? 1 : 0);
+        carried[count] = texts;
+        h->len = cmsg_len(static_cast<unsigned>(all * sizeof(int)));
         h->level = static_cast<int>(okm::sol_socket);
         h->type = static_cast<int>(scm_rights);
-        okm::copy(control + align4(sizeof(kcmsghdr)), carried, count * sizeof(int));
+        okm::copy(control + align4(sizeof(kcmsghdr)), carried, all * sizeof(int));
         m.control = control;
-        m.controllen = cmsg_space(static_cast<unsigned>(count * sizeof(int)));
+        m.controllen = cmsg_space(static_cast<unsigned>(all * sizeof(int)));
     }
     // One call for the whole message, or for what there is room for.
     kiovec part[2];
@@ -295,18 +368,18 @@ int okm_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* 
     kal_u32 head[2 + kMaxHandles];
     const kiovec whole[2] = { { head, (2 + n) * sizeof(kal_u32) }, { bytes, body } };
     const okm_uptr total = okm_channel_size(body, n);
-    int received[kMaxHandles];
+    int received[kMaxHandles + 1];
     kal_uintptr got = 0;
     bool cut = false;
     for (okm_uptr have = 0; have < total;) {
-        alignas(8) unsigned char control[cmsg_space(kMaxHandles * sizeof(int))];
+        alignas(8) unsigned char control[cmsg_space((kMaxHandles + 1) * sizeof(int))];
         kiovec part[2];
         kmsghdr m{};
         m.iov = part;
         m.iovlen = part_of(whole, have, total - have, part);
         if (n > 0 && have == 0) {
             m.control = control;
-            m.controllen = cmsg_space(static_cast<unsigned>(n * sizeof(int)));
+            m.controllen = cmsg_space(static_cast<unsigned>((n + 1) * sizeof(int)));
         }
         do {
             r = okm::sys(nr_recvmsg, fd, reinterpret_cast<okm_long>(&m), msg_waitall);
@@ -325,11 +398,17 @@ int okm_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* 
         cut = cut || (m.flags & msg_ctrunc) != 0;
         have += static_cast<okm_uptr>(r);
     }
-    if (got != n || cut) {
+    bool texts = false;
+    for (kal_uintptr i = 0; i < n; ++i) texts = texts || (head[2 + i] & kVouched) != 0;
+    if (got != n + (texts ? 1 : 0) || cut) {
         for (kal_uintptr i = 0; i < got; ++i) okm::sys(okm::nr_close, received[i]);
         return kal_err_io;
     }
-    for (kal_uintptr i = 0; i < n; ++i) okm::sys(okm::nr_fcntl, received[i], okm::f_setfd, okm::fd_cloexec);
+    if (texts) take_texts(received[n]);
+    for (kal_uintptr i = 0; i < n; ++i) {
+        okm::sys(okm::nr_fcntl, received[i], okm::f_setfd, okm::fd_cloexec);
+        if ((head[2 + i] & kKindMask) == KAL_KIND_CONN) okm::used(received[i]);
+    }
     for (kal_uintptr i = 0; i < n; ++i) {
         const kal_uintptr h = take(head[2 + i], received[i]);
         if (h != 0 || kind_received(head[2 + i] & kKindMask) == KAL_KIND_STREAM_OWNED) {
@@ -380,6 +459,7 @@ int okm_channel_accept(kal_listener l, kal_conn* out) {
             okm::sys(okm::nr_close, r);
             return kal_err_io;
         }
+        okm::used(static_cast<int>(r));
         out->h = okm::pack(static_cast<int>(r));
         return kal_ok;
     }
@@ -394,6 +474,7 @@ int okm_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, okm_
         okm::sys(okm::nr_close, fd);
         return kal_err_io;
     }
+    okm::used(fd);
     out->h = h;
     return kal_ok;
 }

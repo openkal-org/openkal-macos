@@ -16,4 +16,18 @@ public:
 private:
     void* compiled_ = nullptr;
 };
+
+// WHAT A PROGRAM MAY DO BY A DIRECTORY IT IS HANDED LATER. The rules ask at each name beneath a directory whether the program may
+// reach that name, whoever opened the directory, so a handle alone is of no use to a confined program. This system lets whoever
+// may reach a place vouch for another: a text (an extension of the sandbox) that the other gives to its own rules. The system's
+// panel that asks a person for a file does it so. A file needs none: it is not asked about once it is open.
+namespace vouch {
+constexpr okm_uptr kLongest = max_name + 512;
+// Whether the program `pid' may not reach the directory `fd' as the handle would let it.
+bool wanted(int pid, int fd, bool only_read);
+// The text for that directory in `out', with its end; its length with that, or 0 where there is none.
+okm_uptr text(int fd, bool only_read, char* out, okm_uptr cap);
+// This program may from now on, until it ends.
+void taken(const char* text);
+}  // namespace vouch
 }  // namespace okm

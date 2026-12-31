@@ -23,6 +23,9 @@ inline constexpr kal_uintptr kMaxGrants = 128;
 // fs.cpp: the properties of the volume a descriptor is on.
 kal_uintptr volume_props_of(int fd);
 
+// channel.cpp: this program becomes the one the kernel names to the other end of a local socket.
+void used(int fd);
+
 // net.cpp: a local socket that listens at a name in a directory, or is connected to whoever listens there, as
 // a packed word. A connect waits at most `ns' (0: as long as it lasts), and answers kal_err_again after it.
 int listen_at(kal_dir base, const char* name, kal_uintptr len, kal_uintptr& out);

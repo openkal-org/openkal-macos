@@ -1198,6 +1198,8 @@ int kal_process_spawn(const kal_spawn* how,
         // CONFINED, OR OFF THE NETWORK: the rules, before the replacement; the
         // sandbox stays across it and is inherited by every program it starts.
         // A sandbox that could not be made is a start that failed.
+        // Whoever holds the other end of its streams hands it directories as one that is confined (channel.cpp).
+        if (confine) for (int i = 0; i < 3; ++i) okm::used(i);
         if (sandboxed && !compiled.apply()) {
             report.say(-okm::e_perm);
             okm::sys(okm::nr_exit, 127);
