@@ -287,7 +287,7 @@ enum : int {
     // the wrong kind returns, and 102 is the one a socket returns.
     e_notsup = 45,
     e_timedout = 60, e_connreset = 54, e_dquot = 69, e_opnotsupp = 102,
-    e_afnosupport = 47, e_addrinuse = 48, e_addrnotavail = 49, e_connrefused = 61,
+    e_afnosupport = 47, e_addrinuse = 48, e_addrnotavail = 49, e_netunreach = 51, e_connrefused = 61,
 };
 
 enum : okm_long {

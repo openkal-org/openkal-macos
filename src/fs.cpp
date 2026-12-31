@@ -1,8 +1,10 @@
 #include "sys.h"
 #include "internal.h"
+#include "names.h"
 #include "handle.h"
 #include "lent.h"
 #include "rights.h"
+#include "sandbox.h"
 #include <openkal/fs.h>
 #include <openkal/memory.h>
 
@@ -145,13 +147,56 @@ okm_uptr working_directory(char (&name)[1024]) {
     return okm::failed(r) ? 0 : okm::length(name);
 }
 
+// A PROGRAM OF A CONFINED START THAT WAS GIVEN NOTHING BY WHOEVER STARTED IT (0.25.10): what the start was given is what there is here, and
+// the names are in a variable all of its programs have (src/names.cpp). The first is the directory it is in, by the name that
+// has under them. Without this it would look for a grant at its name from the top, where nothing is.
+bool named(preopen* t, kal_uintptr* n) {
+    const char* v = okm::names::own(okm::names::kNames);
+    if (v != nullptr) v += sizeof okm::names::kNames - 1;
+    if (v == nullptr || *v != ';') return false;
+    const auto counted = [&](okm_uptr& len, const char*& text) {
+        if (*v < '0' || *v > '9') return false;
+        for (len = 0; *v >= '0' && *v <= '9' && len < 65536; ++v) len = len * 10 + static_cast<okm_uptr>(*v - '0');
+        if (*v++ != ',') return false;
+        text = v;
+        for (okm_uptr i = 0; i < len; ++i, ++v) if (*v == '\0') return false;
+        return true;
+    };
+    char place[okm::max_name + 1], here[1024];
+    const okm_uptr here_len = working_directory(here);
+    okm_uptr within = 0;      // the longest place that holds the directory it is in
+    kal_uintptr k = 1;
+    while (*v == ';' && k < kMaxGrants) {
+        ++v;
+        okm_uptr name_len = 0, m = 0;
+        const char *name = nullptr, *at = nullptr;
+        if (!counted(name_len, name) || *v++ != ',' || !counted(m, at) || m > okm::max_name) return false;
+        okm::copy(place, at, m);
+        place[m] = '\0';
+        const okm_long fd = okm::sys(okm::nr_openat, okm::at_fdcwd, reinterpret_cast<okm_long>(place), okm::o_rdonly | okm::o_directory | okm::o_cloexec, 0);
+        t[k++] = { name, name_len, okm::failed(fd) ? 0u : okm::pack(static_cast<int>(fd)) };
+        bool holds = m > within && m <= here_len && (here[m] == '/' || here[m] == '\0');
+        for (okm_uptr i = 0; holds && i < m; ++i) holds = here[i] == at[i];
+        if (!holds || name_len + here_len - m >= sizeof g_cwd) continue;
+        within = m;
+        okm::copy(g_cwd, name, name_len);
+        okm::copy(g_cwd + name_len, here + m, here_len - m);
+        g_cwd[name_len + here_len - m] = '\0';
+    }
+    if (*v != '\0' || within == 0) return false;
+    const okm_long fd = okm::sys(okm::nr_openat, okm::at_fdcwd, reinterpret_cast<okm_long>("."), okm::o_rdonly | okm::o_directory | okm::o_cloexec, 0);
+    t[0] = { g_cwd, okm::length(g_cwd), okm::failed(fd) ? 0u : okm::pack(static_cast<int>(fd)) };
+    *n = k;
+    return true;
+}
+
 preopen* table(kal_uintptr* count) {
     static preopen t[kMaxGrants];
     static kal_uintptr n = 2;
     static bool opened = false;
     if (!opened) {
         opened = true;
-        if (granted(t, &n)) { if (count) *count = n; return t; }
+        if (granted(t, &n) || named(t, &n)) { if (count) *count = n; return t; }
         n = 2;
         okm_uptr cwd_len = working_directory(g_cwd);
         if (cwd_len == 0) { g_cwd[0] = '.'; g_cwd[1] = '\0'; cwd_len = 1; }
@@ -567,6 +612,7 @@ int kal_fs_open_dir(kal_dir base, const char* name, kal_uintptr len, kal_dir* ou
         okm::sys(okm::nr_close, fd);
         return kal_err_no_memory;
     }
+    okm::vouch::derived(b, static_cast<int>(fd));
     if (rights) asked(b, true, name, len);
     *out = kal_dir{ okm::pack(static_cast<int>(fd)) };
     return kal_ok;
@@ -625,6 +671,7 @@ void okm_fs_close_dir(kal_dir d) {
     if (fd < 0) return;
     listings_end(d.h);
     okm::rights::forget(fd);
+    okm::vouch::forget(fd);
     okm::release(d.h);
 }
 
@@ -1352,6 +1399,7 @@ int kal_fs_dir_attenuate(kal_dir d, const kal_dir_rights* rights, kal_dir* out) 
     int nfd = -1;
     const int e = okm::rights::attenuate(fd, static_cast<okm_u32>(rights->flags), record, &nfd);
     if (e != kal_ok) return e;
+    okm::vouch::derived(fd, nfd);
     *out = kal_dir{ okm::pack(nfd) };
     return kal_ok;
 }

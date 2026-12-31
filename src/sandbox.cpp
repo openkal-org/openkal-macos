@@ -16,6 +16,8 @@
 #include "internal.h"
 #include "loader.h"
 #include "sandbox.h"
+#include "handle.h"
+#include <openkal/memory.h>
 #include <openkal/types.h>
 #include <openkal/time.h>
 
@@ -68,5 +70,117 @@ int sandbox::compile(const char* rules) {
 }
 
 bool sandbox::apply() { return g_library.apply(compiled_) == 0; }
+
+namespace vouch {
+
+namespace {
+
+struct library {
+    int       (*check)(int pid, const char* operation, int filter, ...);
+    char*     (*issue)(const char* kind, const char* path, unsigned flags);
+    long long (*consume)(const char* text);
+    void      (*release)(void* text);      // the text is of the system's allocator
+};
+constexpr const char* kReads = "com.apple.app-sandbox.read";
+constexpr const char* kWrites = "com.apple.app-sandbox.read-write";
+
+const library* reach() {
+    static library its;
+    static int state;                      // 0 not yet, 1 being reached, 2 reached, 3 not reachable
+    for (;;) {
+        int now = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
+        if (now >= 2) return now == 2 ? &its : nullptr;
+        if (now == 0 && __atomic_compare_exchange_n(&state, &now, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            const mach_header* const sandboxes = image("/usr/lib/system/libsystem_sandbox.dylib");
+            its.check   = named<decltype(library::check)>(sandboxes, "_sandbox_check");
+            its.issue   = named<decltype(library::issue)>(sandboxes, "_sandbox_extension_issue_file");
+            its.consume = named<decltype(library::consume)>(sandboxes, "_sandbox_extension_consume");
+            its.release = named<decltype(library::release)>(image("/usr/lib/system/libsystem_malloc.dylib"), "_free");
+            const bool whole = its.check && its.issue && its.consume && its.release;
+            __atomic_store_n(&state, whole ? 2 : 3, __ATOMIC_RELEASE);
+            continue;
+        }
+        kal_time_sleep(100000u);
+    }
+}
+bool place(int fd, char (&path)[max_name + 1]) { return !failed(sys(nr_fcntl, fd, f_getpath, reinterpret_cast<okm_long>(path))); }
+
+}  // namespace
+
+namespace {
+
+// WHOSE A DIRECTORY IS, by its descriptor: null, this program's, which opened it; `g_none', another's, and no text came with it;
+// otherwise another's, and its text. One for each descriptor there can be, so that nobody's directories take the room of another's.
+char          g_none[1];
+char*         g_whose[kMaxDescriptor];
+volatile bool g_any = false;          // whether there is one of another's: until then every operation pays this test
+volatile int  g_held = 0;
+struct lock {
+    lock() { while (__atomic_exchange_n(&g_held, 1, __ATOMIC_ACQUIRE)) relax(); }
+    ~lock() { __atomic_store_n(&g_held, 0, __ATOMIC_RELEASE); }
+};
+bool within(int fd) { return fd >= 0 && fd < kMaxDescriptor; }
+
+void none_left(int fd) {
+    if (char* const its = g_whose[fd]; its != nullptr && its != g_none) kal_free(its, length(its) + 1, 1);
+    g_whose[fd] = nullptr;
+}
+
+// Whether this program is itself held by rules, which it is from its start or never.
+bool confined(const library* its) {
+    static int known;                      // 0 not asked yet, 1 it is not, 2 it is
+    int now = __atomic_load_n(&known, __ATOMIC_ACQUIRE);
+    if (now == 0) __atomic_store_n(&known, now = its->check(static_cast<int>(sys(nr_getpid)), nullptr, 0) != 0 ? 2 : 1, __ATOMIC_RELEASE);
+    return now == 2;
+}
+
+}  // namespace
+
+okm_uptr text(int fd, bool only_read, char* out, okm_uptr cap) {
+    if (g_any && within(fd)) {
+        const lock one;
+        if (const char* const its = g_whose[fd]; its != nullptr) {
+            const okm_uptr n = length(its) + 1;
+            if (n == 1 || n > cap) return 0;
+            copy(out, its, n);
+            return n;
+        }
+    }
+    const library* const its = reach();
+    char path[max_name + 1];
+    char* const issued = its != nullptr && place(fd, path) ? its->issue(only_read ? kReads : kWrites, path, 0) : nullptr;
+    if (issued == nullptr) return 0;       // this program is itself held off it
+    const okm_uptr n = length(issued) + 1;
+    if (n <= cap) copy(out, issued, n);
+    its->release(issued);
+    return n <= cap ? n : 0;
+}
+
+void came(int fd, const char* text) {
+    if (!within(fd)) return;
+    const okm_uptr said = length(text) + 1, n = said <= kLongest ? said : 1;    // one that is longer than any there is, is none
+    if (n > 1) if (const library* const its = reach(); its != nullptr && confined(its)) its->consume(text);
+    char* const kept = n > 1 ? static_cast<char*>(kal_alloc(n, 1)) : nullptr;
+    if (kept != nullptr) copy(kept, text, n);
+    const lock one;
+    none_left(fd);
+    g_whose[fd] = kept != nullptr ? kept : g_none;
+    g_any = true;
+}
+
+void derived(int from, int to) {
+    if (!g_any || !within(from) || !within(to)) return;
+    const lock one;
+    none_left(to);
+    if (g_whose[from] != nullptr) g_whose[to] = g_none;
+}
+
+void forget(int fd) {
+    if (!g_any || !within(fd)) return;
+    const lock one;
+    none_left(fd);
+}
+
+}  // namespace vouch
 
 }  // namespace okm

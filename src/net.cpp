@@ -4,6 +4,7 @@
 #include "endpoint.h"
 #include "lent.h"
 #include "rights.h"
+#include "ports.h"
 #include <openkal/conn.h>
 #include <openkal/time.h>
 
@@ -45,6 +46,7 @@ int report_address(okm_long call, int fd, kal_endpoint* out) {
     const okm_long r = okm::sys(call, fd, reinterpret_cast<okm_long>(&ss),
                                 reinterpret_cast<okm_long>(&len));
     if (okm::failed(r)) return okm::translate(r);
+    okm::ports::told(ss, false);
     return okm::from_kernel(ss, *out);
 }
 
@@ -245,6 +247,7 @@ int okm_net_connect(const kal_endpoint* to, okm_u64 ns, kal_conn* out) {
     okm::ksockaddr_storage ss{};
     okm_u32 len = 0;
     if (const int rc = okm::to_kernel(*to, ss, len); rc != kal_ok) return rc;
+    if (const okm_long r = okm::ports::lead(ss, false); okm::failed(r)) return okm::translate(r);
 
     const okm_long fd = okm::sys(okm::nr_socket, family, okm::sock_stream,
                                  okm::ipproto_tcp);
@@ -285,10 +288,7 @@ int okm_net_listen(const kal_endpoint* local, kal_listener* out) {
                  static_cast<okm_long>(sizeof on));
     }
 
-    if (const okm_long r = okm::sys(okm::nr_bind, fd,
-                                    reinterpret_cast<okm_long>(&ss),
-                                    static_cast<okm_long>(len));
-        okm::failed(r)) {
+    if (const okm_long r = okm::ports::bind(fd, ss, len, false); okm::failed(r)) {
         okm::sys(okm::nr_close, fd);
         return okm::bind_error(r);
     }

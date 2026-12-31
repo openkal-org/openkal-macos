@@ -3,6 +3,7 @@
 #include "handle.h"
 #include "endpoint.h"
 #include "lent.h"
+#include "ports.h"
 #include <openkal/datagram.h>
 
 // openkal.datagram upon this kernel's socket calls.
@@ -49,10 +50,7 @@ int kal_datagram_open(const kal_endpoint* local, kal_datagram* out) {
             okm::sys(okm::nr_close, fd);
             return rc;
         }
-        if (const okm_long r = okm::sys(okm::nr_bind, fd,
-                                        reinterpret_cast<okm_long>(&ss),
-                                        static_cast<okm_long>(len));
-            okm::failed(r)) {
+        if (const okm_long r = okm::ports::bind(fd, ss, len, true); okm::failed(r)) {
             okm::sys(okm::nr_close, fd);
             return okm::bind_error(r);
         }
@@ -74,6 +72,7 @@ int kal_datagram_local(kal_datagram d, kal_endpoint* out) {
                                 reinterpret_cast<okm_long>(&ss),
                                 reinterpret_cast<okm_long>(&len));
     if (okm::failed(r)) return okm::translate(r);
+    okm::ports::told(ss, true);
     return okm::from_kernel(ss, *out);
 }
 
@@ -86,6 +85,7 @@ kal_intptr kal_datagram_send_to(kal_datagram d, const void* buf, kal_uintptr len
     okm_u32 addrlen = 0;
     if (const int rc = okm::to_kernel(*to, ss, addrlen); rc != kal_ok)
         return -rc;
+    if (const okm_long r = okm::ports::lead(ss, true); okm::failed(r)) return -okm::translate(r);
 
     const okm::quietly without_signal(fd);
     for (;;) {
@@ -130,6 +130,7 @@ kal_intptr kal_datagram_recv_from(kal_datagram d, void* buf, kal_uintptr len,
         // is what this interface requires: a caller that trusted the larger
         // number would read beyond its own buffer.
         if (from != nullptr) {
+            okm::ports::told(ss, true);
             // A sender whose family this implementation does not know leaves the
             // endpoint zeroed rather than partly filled. The transfer still
             // happened and is reported; what is unknown is who sent it.

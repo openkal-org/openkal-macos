@@ -1,4 +1,4 @@
-// WHAT openkal 0.27.5 AND 0.27.6 ADDED THAT THIS IMPLEMENTATION ANSWERS, for a build that holds an earlier one.
+// WHAT openkal 0.27.5 AND EACH PATCH AFTER IT ADDED THAT THIS IMPLEMENTATION ANSWERS, for a build that holds an earlier one.
 //
 // Which openkal a build holds is not this package's to say: a build has one, and a platform
 // names it for every package in it. A patch version adds and takes nothing away (clause 8), so
@@ -49,4 +49,8 @@ int kal_timeout_conn_open(kal_uintptr shape, const struct kal_place* at, kal_u64
 #if !defined(KAL_FS_PROP_DURABLE_NAMES)   // 0.27.6, and later in it than what is above
 #define KAL_FS_PROP_DURABLE_NAMES ((kal_uintptr)1u << 24)
 extern "C" int kal_fs_flush_dir(struct kal_dir);
+#endif
+
+#if !defined(KAL_CONN_PROP_DIRS_CONFINED)   // 0.27.8
+#define KAL_CONN_PROP_DIRS_CONFINED ((kal_uintptr)1u << 5)
 #endif

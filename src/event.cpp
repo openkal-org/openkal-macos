@@ -80,6 +80,7 @@ struct op {
     kal_uintptr   len = 0;
     kal_uintptr   moved = 0;      // a write's or a send's progress: what earlier reports moved
     kal_message*  msg = nullptr;
+    okm_texts     with;           // a send's, with its directories
 };
 
 struct done { kal_u64 tag; kal_intptr result; kal_uintptr word, count; };
@@ -147,6 +148,7 @@ bool finish(queue* q, kal_u64 tag, kal_intptr result, kal_uintptr word = 0, kal_
 // filter is this operation's alone. A program's filter has gone with its report.
 void drop(queue* q, op& o) {
     o.used = false;
+    okm_texts_release(&o.with);
     change(q->kq, static_cast<okm_uptr>(o.ident), filter_of(o.kind), ev_delete);
     if (o.kind == op_kind::watch) okm::sys(okm::nr_close, o.ident);
 }
@@ -222,9 +224,9 @@ void perform(queue* q, op& o, okm_uptr room) {
         case op_kind::send: {
             const kal_message& m = *o.msg;
             const bool message = okm::message_conn(o.word);
-            const int e = message ? okm_channel_send_part(kal_conn{ okm::conn_word(o.word) }, m.bytes, m.len, m.handles, m.count, room, &o.moved)
+            const int e = message ? okm_channel_send_part(kal_conn{ okm::conn_word(o.word) }, m.bytes, m.len, m.handles, m.count, &o.with, room, &o.moved)
                                   : okm_stream_send(o.ident, m.bytes, m.len, m.handles, m.count, room, &o.moved);
-            if (e == kal_err_again || (e == kal_ok && message && o.moved < okm_channel_size(m.len, m.count)))
+            if (e == kal_err_again || (e == kal_ok && message && o.moved < okm_channel_size(m.len, m.count, o.with)))
                 return;   // the rest at the next report
             result = e != kal_ok ? -e : static_cast<kal_intptr>(message ? m.len : o.moved);
             break;
@@ -341,7 +343,7 @@ void event_close(kal_event qh) {
     for (queue** p = &g_queues; *p; p = &(*p)->next)
         if (*p == q) { *p = q->next; break; }
     spin_unlock(g_lock);
-    for (kal_uintptr i = 0; i < q->ops_cap; ++i) cut(q->ops[i]);
+    for (kal_uintptr i = 0; i < q->ops_cap; ++i) cut(q->ops[i]), okm_texts_release(&q->ops[i].with);
     okm::sys(okm::nr_close, q->kq);   // its filters go with it
     for (kal_uintptr i = 0; i < q->ops_cap; ++i)
         if (q->ops[i].used && q->ops[i].kind == op_kind::watch) okm::sys(okm::nr_close, q->ops[i].ident);

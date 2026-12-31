@@ -41,13 +41,44 @@ OpenKal is the compatible range `^0.24.0`.
 | pause, resume | `SIGSTOP` to the group until the kernel's record says that each is stopped; `SIGCONT` |
 | a unit that keeps its programs | not offered: a background service leaves its group by `setsid`, and there is no other set |
 | a directory kept apart | a clone (`clonefileat`) in the directory of changes, on APFS |
-| names, a network and formats of a program's own | not offered to a program without privilege |
+| names and formats of a program's own | not offered to a program without privilege; most programs find their names by a library (below) |
+| a network of its own (0.27.8) | ports of the loopback set aside for the start (below) |
 | which names were changed (0.27.6) | not offered: a clone keeps no account of what became of it |
 
 A clone takes the time of its entries and not of its contents. The directory it was made of and the clone are
 two, so a change made to the first by another program meanwhile is not seen through the second; clause 7.30
 asks that there be none. The lock that keeps a second holder away is of the open directory, so it is held by
 each program the handle was granted or sent to.
+
+## What a confined program may do
+
+The rules of the system's sandbox say what is allowed; all else is refused by the kernel. A program that goes around everything
+openkal does for it meets the same rules.
+
+| | A confined program |
+|---|---|
+| files | its grants with their rights, and what the system starts any program with: its libraries, the zone, who the users are, and where Xcode lies; a part given to be read alone within a directory that is written is so, and no directory on the way to it is moved; what a grant's name covers of another one is not reached by its own path |
+| programs | signals and looks at those of its own start; no list of processes is given, for the kernel's has everybody's |
+| services | those the system's library asks for a user's name, a zone and a log |
+| network | the caller's, none, or its own ports |
+| a sandbox of its own | is refused: this kernel holds a program to one |
+
+**Names with a link in them.** `/etc`, `/var` and `/tmp` are links on this system. The kernel asks whether something is there by
+the name as it was written, and everything else by the one the link leads to: the rules have both.
+
+**Ports.** This system has one loopback. A block of 32 ports from 24576 on is taken for a start by a lock, and a file of the
+block says which of them stands for which port; the sandbox lets the start's programs bind and reach these alone. A program outside
+can reach a port of the block. Two starts may both listen at 8080. The block is the start's until its first program has ended: a
+program of it that left its unit (`setsid`) keeps the rules it began with, and a later start may be given the same block.
+
+**Names.** The library in `names/` takes the place of the system's functions that carry a path or a port, by the loader's own
+means (`DYLD_INSERT_LIBRARIES`, `__interpose`). The system takes that variable from the programs it protects, those of `/bin` and
+`/usr/bin` among them (measured), so these and what they start find paths as they are; a shell that is installed beside the program
+does not lose it. Where that protection is off nothing takes it away, and the loader ends a program of the system's own interface (arm64e) that
+is told to have an ordinary library: so such a program is started without it, and is told a script by its place. The library is a convenience and holds nobody.
+
+**What it costs** (M1 Pro, macOS 15.5): a start takes 12.6 ms, where the rules before took 6.6 ms and none take 1.3 ms;
+200 grants add about 32 ms. The rules are compiled anew for each start.
 
 ## Interfaces provided
 
