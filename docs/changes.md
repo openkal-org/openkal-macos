@@ -2,6 +2,13 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.25.12 mends (openkal 0.27.10, entry 88)
+
+**A request ends a copy of a program that took its requests over.** `kal_space_start` copied the handler that counts requests on the word of
+`kal_process_stop_requested`, and not the contexts that wait upon it: a request to the copy changed a word nobody looked at. In the copy the
+requests are the environment's again until it asks for the word itself, which is zero then; they wait while the copy is made, so that none is
+lost.
+
 ## What 0.25.11 mends (openkal 0.27.9, clause 6.6)
 
 **Of several contexts that wait for one thing, each with a bound returns by it.** `kal_timeout_read`, `_write`, `_accept` and

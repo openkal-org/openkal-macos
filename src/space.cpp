@@ -100,13 +100,21 @@ int kal_space_start(void (*entry)(void*), void* arg, void* stack_top,
     (void)stack_top;
 
     bool is_duplicate = false;
+    unsigned int before = 0;
+    const bool held = okm::hold_requests(before);
     prepare();
     const okm_long child = okm::duplicate(is_duplicate);
-    if (okm::failed(child)) { in_the_original(); return okm::translate(child); }
+    if (okm::failed(child)) {
+        in_the_original();
+        if (held) okm::let_requests(before);
+        return okm::translate(child);
+    }
 
     if (is_duplicate) {
         in_the_copy();
         okm::forget_turns();
+        okm::forget_requests();
+        if (held) okm::let_requests(before);
         entry(arg);
         // THE ENTRY IS NOT REQUIRED TO RETURN, AND IF IT DOES THE CONTEXT ENDS.
         //
@@ -119,6 +127,7 @@ int kal_space_start(void (*entry)(void*), void* arg, void* stack_top,
     }
 
     in_the_original();
+    if (held) okm::let_requests(before);
     *out = kal_process{ static_cast<kal_uintptr>(child) };
     return kal_ok;
 }
