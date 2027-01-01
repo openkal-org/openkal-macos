@@ -54,3 +54,8 @@ extern "C" int kal_fs_flush_dir(struct kal_dir);
 #if !defined(KAL_CONN_PROP_DIRS_CONFINED)   // 0.27.8
 #define KAL_CONN_PROP_DIRS_CONFINED ((kal_uintptr)1u << 5)
 #endif
+
+#if !defined(KAL_TASK_PROP_INTERRUPT)   // 0.27.12
+#define KAL_TASK_PROP_INTERRUPT ((kal_uintptr)1u << 5)
+extern "C" int kal_task_interrupt(kal_uintptr task, void (*fn)(void*), void* arg);
+#endif

@@ -470,6 +470,11 @@ jobs:
           #   mach_task_self_, mach_vm_protect THE KERNEL'S, through its trap
           #     wrappers: a part sealed for good has its greatest protection
           #     lowered (kal_exec_seal_part, openkal 0.23).
+          #   task_threads, thread_info, mach_thread_self,
+          #   mach_port_deallocate, vm_deallocate
+          #                                     THE KERNEL'S as well: the port a
+          #     context is signalled by, found by its number
+          #     (kal_task_interrupt, openkal 0.27.12, src/interrupt.cpp).
           #   _NSGetArgc, _NSGetArgv, _NSGetEnviron
           #                                     THE LOADER'S RECORD of the
           #     arguments and the environment (0.21.3), for a question asked
@@ -487,7 +492,7 @@ jobs:
           #   okm_sigtramp                      this package's own: the
           #     trampoline a handler is installed with (src/process.cpp), named
           #     in C because the kernel's interface takes its address.
-          permitted='^_?(memcpy|memmove|memset|memcmp|bzero|clock_gettime_nsec_np|pthread_create_from_mach_thread|pthread_create|pthread_join|_pthread_self|_pthread_get_stackaddr_np|_pthread_get_stacksize_np|pthread_set_qos_class_self_np|pthread_threadid_np|_dyld_atfork_(prepare|parent)|_dyld_fork_child|_(malloc|libc)_fork_(prepare|parent|child)|_pthread_atfork_(prepare|parent|child)|_mach_fork_child|__libc_start_main|main|kal_[a-z_]+|okm_[a-z_]+|openkal_process_(lent|own)|__stack_chk_guard|__stack_chk_fail|GCC_except_table.*|_ZN3okm.*|__Unwind_Resume|__dso_handle|__cxa_atexit|mach_task_self_|mach_vm_protect|_NSGetArgc|_NSGetArgv|_NSGetEnviron|NSAddImage|NSLookupSymbolInImage|NSAddressOfSymbol|okm_sigtramp|section\$(start|end)\$__TEXT\$__(eh_frame|unwind_info))$'
+          permitted='^_?(memcpy|memmove|memset|memcmp|bzero|clock_gettime_nsec_np|pthread_create_from_mach_thread|pthread_create|pthread_join|_pthread_self|_pthread_get_stackaddr_np|_pthread_get_stacksize_np|pthread_set_qos_class_self_np|pthread_threadid_np|_dyld_atfork_(prepare|parent)|_dyld_fork_child|_(malloc|libc)_fork_(prepare|parent|child)|_pthread_atfork_(prepare|parent|child)|_mach_fork_child|__libc_start_main|main|kal_[a-z_]+|okm_[a-z_]+|openkal_process_(lent|own)|__stack_chk_guard|__stack_chk_fail|GCC_except_table.*|_ZN3okm.*|__Unwind_Resume|__dso_handle|__cxa_atexit|mach_task_self_|mach_vm_protect|mach_thread_self|mach_port_deallocate|task_threads|thread_info|vm_deallocate|_NSGetArgc|_NSGetArgv|_NSGetEnviron|NSAddImage|NSLookupSymbolInImage|NSAddressOfSymbol|okm_sigtramp|section\$(start|end)\$__TEXT\$__(eh_frame|unwind_info))$'
           # Reported with the object that references it. A symbol without the
           # object it came from names a fault and not a place, and the first
           # time this check fired the answer was in the object rather than in

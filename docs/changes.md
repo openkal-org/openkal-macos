@@ -2,6 +2,17 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.25.13 mends and adds (openkal 0.27.12, entry 90)
+
+**Two contexts that make copies at once leave the program able to be asked to end.** `kal_space_start` has the requests to end wait while the
+copy is made (0.25.12), by `sigprocmask`, which on this kernel sets what every context of the program holds back. Each of the two gave back what
+it had found, which was the other's: from then on SIGINT, SIGTERM and SIGHUP were held for good, and the program ended by none of them. The call
+is `__pthread_sigmask` now, for the calling context alone, here and where a terminal's foreground is set.
+
+**A function runs in another context** (`kal_task_interrupt`, `KAL_TASK_PROP_INTERRUPT`), on 64-bit ARM. It is SIGURG to one thread, found by its
+number among the program's. The kernel keeps a signal once however often it was sent, so one that is taken asks for itself again where more is
+there for its thread. In a process that is another's (clause 10.2) the operation is refused.
+
 ## What 0.25.12 mends (openkal 0.27.10, entry 88)
 
 **A request ends a copy of a program that took its requests over.** `kal_space_start` copied the handler that counts requests on the word of
