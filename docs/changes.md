@@ -19,6 +19,9 @@ held.
   first one, and a bound in part of a millisecond is not over early.
 - A listener does not wait (`O_NONBLOCK`); `kal_conn_accept` waits for the report.
 
+**A helper leaves its unit also where the program that goes on is in another session** (`kal_process_job_retire`, clause 7.18): its group
+cannot be entered, and the state was `unknown` for good. The helper leaves for a group of its own now.
+
 ## What 0.25.10 adds and mends (openkal 0.27.8)
 
 **A confined program is held off the person's other programs** (`src/confine.cpp`). The rules allowed all but the files outside
