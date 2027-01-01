@@ -95,7 +95,8 @@ exports:
                    _pthread_get_stackaddr_np, _pthread_get_stacksize_np,
                    _pthread_set_qos_class_self_np, _pthread_threadid_np,
                    __pthread_self, dyld_stub_binder,
-                   _mach_task_self_, _mach_vm_protect,
+                   _mach_task_self_, _mach_vm_protect, _mach_thread_self, _mach_port_deallocate,
+                   _task_threads, _thread_info, _vm_deallocate,
                    __NSGetArgc, __NSGetArgv, __NSGetEnviron,
                    _NSAddImage, _NSAddressOfSymbol, _NSLookupSymbolInImage ]
   - targets:     [ x86_64-macos ]

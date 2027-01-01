@@ -1,6 +1,7 @@
 #include "sys.h"
 #include "internal.h"
 #include "without_waiting.h"
+#include "lent.h"
 #include <openkal/time.h>
 #include <openkal/task.h>
 #include <openkal/memory.h>
@@ -373,10 +374,18 @@ int kal_task_wake(const kal_u32* word, kal_uintptr count, kal_uintptr* woken) {
 // that compiled the program: this system's thread library establishes it for
 // every context it creates, which is why the position can be reported without
 // this implementation doing anything to earn it.
+//
+// A function in another context is a handler's (interrupt.cpp), and a handler is installed on 64-bit ARM alone (process.cpp).
+#if defined(__aarch64__)
+inline constexpr bool kInterrupts = true;
+#else
+inline constexpr bool kInterrupts = false;
+#endif
 kal_uintptr okm_task_props(void) { return
     KAL_TASK_PROP_PREEMPTIVE | KAL_TASK_PROP_PARALLEL
   | KAL_TASK_PROP_WAIT_TIMEOUT | KAL_TASK_PROP_THREAD_LOCAL
-  | KAL_TASK_PROP_PRIORITY; }
+  | KAL_TASK_PROP_PRIORITY
+  | (kInterrupts && !okm::lent() ? KAL_TASK_PROP_INTERRUPT : 0u); }
 
 // THE PHYSICAL CORES, which this system states as `hw.physicalcpu' beside the
 // processors `hw.ncpu' counts. That name has no fixed number, so the kernel is

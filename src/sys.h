@@ -199,7 +199,7 @@ enum : okm_long {
     // openkal 0.17: a rename that does not replace, a program's information,
     // how one ended, the request reproduced, and a thread's own directory.
     nr_renameatx_np = 488, nr_proc_info = 336, nr_waitid = 173,
-    nr_sigprocmask = 48, nr_pthread_fchdir = 349,
+    nr_pthread_sigmask = 329, nr_pthread_fchdir = 349,
     nr_ulock_wait = 515, nr_ulock_wake = 516,
     // openkal 0.20: transfers at an offset.
     nr_pread = 153, nr_pwrite = 154,

@@ -309,10 +309,10 @@ bool is_terminal(okm_long fd) {
 // process outside the foreground would otherwise be stopped by.
 okm_long set_foreground(okm_long fd, int group) {
     unsigned int ttou = 1u << (22 - 1), previous = 0;
-    okm::sys(okm::nr_sigprocmask, 1 /* SIG_BLOCK */, reinterpret_cast<okm_long>(&ttou),
+    okm::sys(okm::nr_pthread_sigmask, 1 /* SIG_BLOCK */, reinterpret_cast<okm_long>(&ttou),
              reinterpret_cast<okm_long>(&previous));
     const okm_long r = okm::sys(okm::nr_ioctl, fd, tiocspgrp, reinterpret_cast<okm_long>(&group));
-    okm::sys(okm::nr_sigprocmask, 3 /* SIG_SETMASK */, reinterpret_cast<okm_long>(&previous), 0);
+    okm::sys(okm::nr_pthread_sigmask, 3 /* SIG_SETMASK */, reinterpret_cast<okm_long>(&previous), 0);
     return r;
 }
 
@@ -1449,14 +1449,18 @@ bool arm_one(int signo) {
 // was lost. They wait whether or not they were taken over, for another context
 // may be doing it now: a loader takes them on a context of its own as the
 // program begins.
+//
+// IN THE CONTEXT THAT MAKES THE COPY, which is the one the copy has (0.25.13). `sigprocmask' of this kernel sets what EVERY context of
+// the program holds: of two that made copies at once each gave back what it had found, which was the other's, and the program was never
+// asked to end again.
 extern "C++" bool okm::hold_requests(unsigned int& before) {
     const unsigned int these = 1u << 14 | 1u << 1 | 1u;
-    return !failed(sys(nr_sigprocmask, 1 /* SIG_BLOCK */, reinterpret_cast<okm_long>(&these),
+    return !failed(sys(nr_pthread_sigmask, 1 /* SIG_BLOCK */, reinterpret_cast<okm_long>(&these),
                        reinterpret_cast<okm_long>(&before)));
 }
 
 extern "C++" void okm::let_requests(const unsigned int& before) {
-    sys(nr_sigprocmask, 3 /* SIG_SETMASK */, reinterpret_cast<okm_long>(&before), 0);
+    sys(nr_pthread_sigmask, 3 /* SIG_SETMASK */, reinterpret_cast<okm_long>(&before), 0);
 }
 
 extern "C++" void okm::forget_requests() {
@@ -1521,7 +1525,7 @@ int kal_process_end_as_requested(void) {
     macos_sigaction act{};                         // SIG_DFL, no trampoline needed
     okm::sys(nr_sigaction, signo, reinterpret_cast<okm_long>(&act), 0);
     unsigned int set = 1u << (signo - 1);
-    okm::sys(okm::nr_sigprocmask, 2 /* SIG_UNBLOCK */, reinterpret_cast<okm_long>(&set), 0);
+    okm::sys(okm::nr_pthread_sigmask, 2 /* SIG_UNBLOCK */, reinterpret_cast<okm_long>(&set), 0);
     okm::sys(okm::nr_kill, okm::sys(okm::nr_getpid), signo);
     // THE MOMENT IS WAITED FOR (0.24.1). The kernel gives a signal sent to the
     // program to the first of its contexts that does not block it, which need
