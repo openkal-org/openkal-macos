@@ -1,6 +1,7 @@
 #include "sys.h"
 #include "rights.h"
 #include "lent.h"
+#include "handing.h"
 #include <openkal/abort.h>
 
 extern "C" {
@@ -25,6 +26,7 @@ extern "C" {
     // What the program's attenuated handles recorded is written, and ended
     // (0.23, fs.h).
     okm::rights::end_of_program();
+    okm::handing::settle();
     for (;;) okm::sys(okm::nr_exit, code);
 }
 

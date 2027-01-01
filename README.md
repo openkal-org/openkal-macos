@@ -5,10 +5,10 @@ system's C library where a C library above it would define the same name, so one
 
 ```toml
 [dependencies]
-openkal = "^0.27.8"
+openkal = "^0.27.9"
 
 [target.'cfg(os = "macos")'.dependencies]
-openkal-macos = "^0.25.10"
+openkal-macos = "^0.25.11"
 ```
 
 Every interface of openkal is provided, on `arm64` and `x86_64`. By default it borrows the program's runtime; with

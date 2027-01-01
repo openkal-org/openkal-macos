@@ -110,6 +110,10 @@ kal_intptr kal_datagram_send_to(kal_datagram d, const void* buf, kal_uintptr len
 
 kal_intptr kal_datagram_recv_from(kal_datagram d, void* buf, kal_uintptr len,
                                   kal_endpoint* from) {
+    return okm_datagram_recv(d, buf, len, from, true);
+}
+
+kal_intptr okm_datagram_recv(kal_datagram d, void* buf, kal_uintptr len, kal_endpoint* from, bool wait) {
     const int fd = fd_of(d);
     if (fd < 0) return -kal_err_invalid;
 
@@ -119,7 +123,7 @@ kal_intptr kal_datagram_recv_from(kal_datagram d, void* buf, kal_uintptr len,
     for (;;) {
         const okm_long r = okm::sys(okm::nr_recvfrom, fd,
                                     reinterpret_cast<okm_long>(buf),
-                                    static_cast<okm_long>(len), 0,
+                                    static_cast<okm_long>(len), wait ? 0 : 0x80 /* MSG_DONTWAIT */,
                                     reinterpret_cast<okm_long>(&ss),
                                     reinterpret_cast<okm_long>(&addrlen));
         if (okm::interrupted(r)) continue;

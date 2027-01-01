@@ -1280,7 +1280,7 @@ void okm_pipe_close(kal_stream s) {
     // program.
     const okm_long fd = static_cast<okm_long>(s.h);
     if (fd < 3) return;
-    okm::sys(okm::nr_close, fd);
+    okm::handing::close(static_cast<int>(fd));
 }
 
 // Starting a program that receives exactly the directories named.
@@ -1780,6 +1780,22 @@ origin unit_origin_of(const unit_identity& u) {
     return unit_reference::same(u.boot,boot) ? origin::here : origin::another_boot;
 }
 bool unit_same_origin(const unit_identity& u) { return unit_origin_of(u) == origin::here; }
+// A group's leader leaves it for a group that is there, and for none that it would make: a child makes one, and is
+// ended and collected once this program is in it.
+bool leaves_for_its_own_group() {
+    constexpr okm_long kill_signal = 9;
+    bool is_child = false;
+    const okm_long child = okm::duplicate(is_child);
+    if (okm::failed(child)) return false;
+    if (is_child) {
+        okm::sys(okm::nr_poll,0,0,10000);    // whoever would end it may have ended
+        for (;;) okm::sys(okm::nr_exit,0);
+    }
+    const bool made = !okm::failed(okm::sys(nr_setpgid,child,child)) && !okm::failed(okm::sys(nr_setpgid,0,child));
+    okm::sys(okm::nr_kill,child,kill_signal,1);
+    while (okm::interrupted(okm::sys(okm::nr_wait4,child,0,0,0))) {}
+    return made;
+}
 // Read once: the answer is a property of where the program runs.
 bool units_observable() {
     static int known = -1;
@@ -1852,13 +1868,13 @@ int kal_process_job_retire(kal_job job, const char* reference, kal_uintptr lengt
         || !bsd(static_cast<okm_long>(u.group),self)) return kal_ok;
     if (destination.pgid == 0 || destination.pgid == u.group) return kal_ok;
     const auto destination_group = destination.pgid;
-    if (self.pgid == u.group) {
-        if (okm::failed(okm::sys(nr_setpgid,0,static_cast<okm_long>(destination.pgid)))) return kal_ok;
-    } else if (self.pgid != destination.pgid) return kal_ok;
+    // That of another session cannot be entered.
+    if (self.pgid == u.group && okm::failed(okm::sys(nr_setpgid,0,static_cast<okm_long>(destination.pgid)))
+        && !leaves_for_its_own_group()) return kal_ok;
     if (!bsd(anchor,destination) || destination.status == 5
         || destination.start_sec * 1000000000ull + destination.start_usec * 1000ull != continuation->started_ns
         || destination.pgid != destination_group
-        || !bsd(static_cast<okm_long>(u.group),self) || self.pgid != destination_group) return kal_ok;
+        || !bsd(static_cast<okm_long>(u.group),self) || self.pgid == u.group) return kal_ok;
     return kal_process_job_observe(job,reference,length,state);
 }
 }

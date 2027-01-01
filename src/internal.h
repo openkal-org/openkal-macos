@@ -31,6 +31,8 @@ int connect_at(kal_dir base, const char* name, kal_uintptr len, okm_u64 ns, kal_
 // event.cpp: a source released completes what is submitted upon it, in every queue. `fd' is a stream's, a
 // file's, a connection's or a listener's descriptor; for a program and a directory `word' is the handle.
 void event_forget(kal_uintptr kind, kal_uintptr word, int fd);
+// A message was received from the connection `fd' (conn.cpp): the queues look at it again.
+void event_taken(int fd);
 
 // process.cpp: how a started program ended, where it has (`ended').
 int child_outcome(okm_long pid, bool block, int* status, int* terminated, bool& ended);
@@ -50,6 +52,8 @@ void okm_pipe_close(kal_stream s);
 // secret.cpp, datagram.cpp
 void okm_secret_close(kal_secret_store s);
 void okm_datagram_close(kal_datagram d);
+// kal_datagram_recv_from; where `wait' is false, -kal_err_again for what has not arrived
+kal_intptr okm_datagram_recv(kal_datagram d, void* buf, kal_uintptr len, kal_endpoint* from, bool wait);
 
 // net.cpp: the stream shape
 // The three that connect wait at most `ns' (0: as long as it lasts), and answer kal_err_again after it.
@@ -70,7 +74,8 @@ void okm_net_close_listener(kal_listener l);
 // kMessageConn and gives one without it.
 int okm_channel_pair(kal_conn* a, kal_conn* b);
 int okm_channel_send(kal_conn c, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count);
-// For the queue (event.cpp), which waits in no call. The bytes a message is on the socket; what follows the
+// For the queue (event.cpp), which waits in no call: what it sends and receives with `wait' false, or within a
+// `room', is kal_err_again where nothing moves now. The bytes a message is on the socket; what follows the
 // first `moved' of them, at most `room' bytes with its descriptors; and what the next message to receive
 // is of which `there' bytes have come, 0 where that is to be found out by receiving it.
 // What goes with its directories (sandbox.h) is made with the first part, and is the caller's to release.
@@ -80,6 +85,8 @@ kal_uintptr okm_channel_size(kal_uintptr len, kal_uintptr count, const okm_texts
 int okm_channel_send_part(kal_conn c, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count,
                           okm_texts* with, kal_uintptr room, kal_uintptr* moved);
 kal_uintptr okm_channel_next(kal_conn c, kal_uintptr there);
+// ONE RECEIVE AT A TIME takes a message of a connection, from its sizes to its last byte: the caller holds the
+// turn (without_waiting.h) over okm_channel_next and this.
 int okm_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* len,
                         kal_handle* handles, kal_uintptr slots, kal_uintptr* count);
 int okm_channel_limits(kal_uintptr* bytes, kal_uintptr* handles);
@@ -90,11 +97,13 @@ int okm_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, okm_
 int okm_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count,
                     kal_uintptr room, kal_uintptr* sent);
 int okm_stream_receive(int fd, void* bytes, kal_uintptr room, kal_uintptr* got,
-                       kal_handle* handles, kal_uintptr slots, kal_uintptr* count);
+                       kal_handle* handles, kal_uintptr slots, kal_uintptr* count, bool wait);
 bool okm_is_local_stream(int fd);
 kal_uintptr okm_conn_max_handles(void);
 
-// conn.cpp: kal_conn_open within a bound
+// conn.cpp: kal_conn_recv, where `wait' is false kal_err_again for what the peer has not sent; kal_conn_open
+// within a bound
+int okm_conn_recv(kal_conn c, kal_message* m, bool wait);
 int okm_conn_open(kal_uintptr shape, const kal_place* at, okm_u64 ns, kal_conn* out);
 
 // handle.cpp: kal_close of a handle no queue can hold an operation upon, as one just received is; a queue

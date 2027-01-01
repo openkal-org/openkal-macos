@@ -1,5 +1,7 @@
 #include "sys.h"
 #include "internal.h"
+#include "without_waiting.h"
+#include <openkal/time.h>
 #include <openkal/task.h>
 #include <openkal/memory.h>
 
@@ -314,13 +316,22 @@ int kal_task_wait(const kal_u32* word, kal_u32 expected,
         const kal_u64 rounded = (timeout_ns + 999u) / 1000u;
         microseconds = rounded > 0xfffffffeu ? 0xfffffffeu : static_cast<okm_u32>(rounded);
     }
+    const okm_u64 until = okm::deadline(timeout_ns);
     for (;;) {
         const okm_long r = okm::ulock_wait(word, expected, microseconds);
         if (r >= 0) return kal_ok;
         // The value had already changed, which is a successful outcome: the
         // caller's condition no longer holds and it should re-examine it.
         if (r == -okm::e_again) return kal_ok;
-        if (okm::interrupted(r)) continue;
+        if (okm::interrupted(r)) {
+            // With what is left of the bound: given the whole of it again, a program that is signalled often would never leave.
+            if (until == 0) continue;
+            const kal_u64 now = kal_time_monotonic();
+            if (now >= until) return kal_err_again;
+            const kal_u64 rounded = (until - now + 999u) / 1000u;
+            microseconds = rounded > 0xfffffffeu ? 0xfffffffeu : static_cast<okm_u32>(rounded);
+            continue;
+        }
         if (r == -okm::e_timedout) return kal_err_again;
         return okm::translate(r);
     }

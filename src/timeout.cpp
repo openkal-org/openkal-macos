@@ -3,22 +3,19 @@
 #include "internal.h"
 #include "endpoint.h"
 #include "interface.h"
+#include "without_waiting.h"
 #include <openkal/timeout.h>
 #include <openkal/time.h>
 
-// openkal.timeout upon poll(2) and wait4(2).
+// openkal.timeout upon poll(2), transfers that do not wait, and wait4(2).
 //
-// THE BOUND IS APPLIED BEFORE THE OPERATION AND NOT DURING IT. `poll' reports
-// whether a descriptor would transfer without blocking, so a bounded read is a
-// bounded wait for readiness followed by the ordinary read. This is what the
-// environment already does at the point of the call, which is why clause 6.3
-// records readiness notification as the alternative that was NOT adopted: an
-// interface reporting readiness would oblige an implementation to maintain a set
-// and a context of its own, and this one obliges it to maintain nothing.
+// A BOUNDED OPERATION IS A BOUNDED WAIT FOR READINESS AND A TRANSFER THAT DOES NOT WAIT, for as long
+// as one finds nothing and the bound is not over (without_waiting.h). Readiness is reported to every
+// context that waits for one thing, so a report is no promise that the thing is still there; a
+// transfer that waited would wait for the next, past the bound (openkal 0.27.9, clause 6.6).
 //
-// The bound is therefore upon the WAIT and not upon the transfer. A read that
-// becomes ready within the bound and then transfers slowly is not interrupted,
-// which is the behaviour every environment's own bounded read has.
+// The bound is therefore upon the WAIT: a transfer that has begun is not interrupted. What cannot be
+// held is said in without_waiting.cpp.
 //
 // THIS KERNEL'S `poll' STATES ITS BOUND IN MILLISECONDS, and `ppoll' --- the
 // call the other kernel uses, which takes nanoseconds --- does not exist here.
@@ -27,38 +24,17 @@
 
 namespace {
 
-// A duration of zero denotes no bound, which is the convention kal_task_wait
-// establishes. `poll' expresses that with a negative number.
-//
-// A BOUND SHORTER THAN A MILLISECOND ROUNDS UP TO ONE AND NOT DOWN TO NONE.
-// Rounding down would turn a wait into a poll, and the header is explicit: a
-// caller that asks for less is not refused and does not get less.
-int bound_ms(kal_u64 ns) {
-    if (ns == 0) return -1;
-    okm_u64 ms = ns / 1000000ull;
-    if (ms == 0) ms = 1;
-    if (ms > 0x7fffffffull) ms = 0x7fffffffull;
-    return static_cast<int>(ms);
-}
-
-// Waits for one descriptor. Reports kal_ok when it is ready, kal_err_again when
-// the bound expired, and a translated error otherwise.
-int await(int fd, short events, kal_u64 ns) {
-    okm::kpollfd p{ fd, events, 0 };
-    const int ms = bound_ms(ns);
-
-    const okm_long r = okm::sys(okm::nr_poll, reinterpret_cast<okm_long>(&p), 1, ms);
-    // AN INTERRUPTED WAIT IS NOT RETRIED WITH THE WHOLE BOUND AGAIN.
-    //
-    // Retrying with the original duration would make the bound restart at every
-    // signal, so a program on a system that delivers them regularly would wait
-    // without end while appearing to be bounded. The call leaves nothing behind
-    // to resume from, and the honest report is that the operation did not
-    // complete.
-    if (okm::interrupted(r)) return kal_err_again;
-    if (okm::failed(r)) return okm::translate(r);
-    if (r == 0) return kal_err_again;   // the bound expired
-    return kal_ok;
+// The bound over `once', a transfer that does not wait: what it answers, or -kal_err_again.
+template <class F>
+kal_intptr within(int fd, short events, okm_u64 until, F once) {
+    for (unsigned missed = 0;;) {
+        if (const int rc = okm::await(fd, events, until); rc != kal_ok) return -rc;
+        const okm_long r = once();
+        if (okm::interrupted(r)) continue;
+        if (r != -okm::e_again) return okm::failed(r) ? -okm::translate(r) : static_cast<kal_intptr>(r);
+        if (okm::over(until)) return -kal_err_again;
+        okm::step_back(++missed, until);
+    }
 }
 
 // A STREAM HANDLE IS A DESCRIPTOR AND IS NOT DECODED. stream.cpp states it in
@@ -100,19 +76,28 @@ kal_intptr kal_timeout_read(kal_stream s, void* buf, kal_uintptr len, kal_u64 ns
     // would turn a call that always succeeds into one that can expire.
     if (len == 0) return 0;
 
-    if (const int rc = await(stream_fd(s), static_cast<short>(okm::poll_in), ns);
-        rc != kal_ok)
-        return -rc;
-    return kal_stream_read(s, buf, len);
+    const int fd = stream_fd(s);
+    return within(fd, static_cast<short>(okm::poll_in), okm::deadline(ns), [&] { return okm::take_now(fd, buf, len); });
 }
 
+// The whole buffer, or what had moved when the bound was over or a condition was met (clause 7.4):
+// the room a report stands for may be less than what is to be written. A pipe takes a piece at a
+// time (without_waiting.cpp), so up to a pipe's worth goes on into room that is there already
+// though the bound is over: none of it waits, and a caller that asked not to wait is not given
+// one piece of what there is room for.
 kal_intptr kal_timeout_write(kal_stream s, const void* buf, kal_uintptr len, kal_u64 ns) {
     if (len == 0) return 0;
 
-    if (const int rc = await(stream_fd(s), static_cast<short>(okm::poll_out), ns);
-        rc != kal_ok)
-        return -rc;
-    return kal_stream_write(s, buf, len);
+    const int fd = stream_fd(s);
+    const okm_u64 until = okm::deadline(ns);
+    const auto* from = static_cast<const unsigned char*>(buf);
+    kal_uintptr done = 0;
+    for (;;) {
+        const kal_intptr n = within(fd, static_cast<short>(okm::poll_out), until, [&] { return okm::give_now(fd, from + done, len - done); });
+        if (n <= 0) return done != 0 ? static_cast<kal_intptr>(done) : n;
+        done += static_cast<kal_uintptr>(n);
+        if (done == len || (done >= 65536 && okm::over(until))) return static_cast<kal_intptr>(done);
+    }
 }
 
 // THE TWO OPERATIONS BELOW DO DECODE, AND THAT IS NOT AN INCONSISTENCY WITH THE
@@ -127,9 +112,14 @@ int kal_timeout_accept(kal_listener l, kal_u64 ns, kal_conn* out) {
     const int fd = okm::unpack(okm::conn_word(l.h));
     if (fd < 0) return kal_err_invalid;
 
-    if (const int rc = await(fd, static_cast<short>(okm::poll_in), ns); rc != kal_ok)
-        return rc;
-    return kal_conn_accept(l, out);   // the listener's shape is the connection's
+    const okm_u64 until = okm::deadline(ns);
+    for (unsigned missed = 0;;) {
+        if (const int rc = okm::await(fd, static_cast<short>(okm::poll_in), until); rc != kal_ok) return rc;
+        const int e = okm::accept_now(l, out);   // the listener's shape is the connection's
+        if (e != kal_err_again) return e;
+        if (okm::over(until)) return kal_err_again;
+        okm::step_back(++missed, until);
+    }
 }
 
 int kal_timeout_conn_open(kal_uintptr shape, const kal_place* at, kal_u64 ns, kal_conn* out) {
@@ -141,9 +131,14 @@ kal_intptr kal_timeout_recv_from(kal_datagram d, void* buf, kal_uintptr len,
     const int fd = okm::unpack(d.h);
     if (fd < 0) return -kal_err_invalid;
 
-    if (const int rc = await(fd, static_cast<short>(okm::poll_in), ns); rc != kal_ok)
-        return -rc;
-    return kal_datagram_recv_from(d, buf, len, from);
+    const okm_u64 until = okm::deadline(ns);
+    for (unsigned missed = 0;;) {
+        if (const int rc = okm::await(fd, static_cast<short>(okm::poll_in), until); rc != kal_ok) return -rc;
+        const kal_intptr n = okm_datagram_recv(d, buf, len, from, false);
+        if (n != -kal_err_again) return n;
+        if (okm::over(until)) return n;
+        okm::step_back(++missed, until);
+    }
 }
 
 int kal_timeout_wait_process(kal_process p, kal_u64 ns, int* status, int* terminated) {
@@ -158,7 +153,8 @@ int kal_timeout_wait_process(kal_process p, kal_u64 ns, int* status, int* termin
     // permits, and the interval is the granularity this interface reports so
     // that the polling cost is stated rather than hidden.
     constexpr okm_u64 interval_ns = 1000000ull;   // one millisecond
-    okm_u64 waited = 0;
+    // By the clock: a suspension may take longer than it was asked for.
+    const okm_u64 until = okm::deadline(ns);
 
     for (;;) {
         // Read without collecting it (0.18): `okm_process_close' collects, as
@@ -168,14 +164,13 @@ int kal_timeout_wait_process(kal_process p, kal_u64 ns, int* status, int* termin
                                          status, terminated, ended);
         if (e != kal_ok || ended) return e;
 
-        if (ns != 0 && waited >= ns) return kal_err_again;
+        if (okm::over(until)) return kal_err_again;
 
         // openkal.time's own suspension, rather than a second spelling of it.
         // This implementation provides that interface and time.cpp records what
         // this system's suspension is expressed with; reproducing it here would
         // be the same decision written twice.
         kal_time_sleep(interval_ns);
-        waited += interval_ns;
     }
 }
 

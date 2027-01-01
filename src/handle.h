@@ -7,6 +7,7 @@
 // implementation retains the property clause 7.1 requires.
 #pragma once
 #include "sys.h"
+#include "handing.h"
 
 namespace okm {
 
@@ -72,7 +73,7 @@ inline bool retire(okm_uptr h) {
 
 inline void release(okm_uptr h) {
     const int fd = static_cast<int>(h & 0xffffffffu) - 1;
-    if (retire(h)) sys(nr_close, fd);
+    if (retire(h)) handing::close(fd);
 }
 
 // What a stream enquiry answers for a handle that does not name a live

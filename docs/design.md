@@ -93,7 +93,7 @@ and each is provided in whole:
 | --- | --- |
 | `openkal.net` | the kernel's own socket calls. There is no `accept4` and no flag upon `socket` that closes a descriptor across a spawn, so close-on-exec is set afterwards with `fcntl` |
 | `openkal.datagram` | the same calls, with `SOCK_DGRAM` |
-| `openkal.timeout` | `poll`, whose bound is stated in milliseconds. `ppoll` does not exist here, so a millisecond is the granularity this implementation reports — what the environment can distinguish rather than what would be convenient |
+| `openkal.timeout` | `poll`, and a transfer that does not wait ([below](#contexts-that-wait-for-one-thing)). Its bound is stated in milliseconds. `ppoll` does not exist here, so a millisecond is the granularity this implementation reports — what the environment can distinguish rather than what would be convenient |
 | `openkal.space` | the duplication primitive `openkal.process` was already built on. The duplicate is distinguished by the call's **second** return value: both images receive a process identifier in the first, so an implementation testing that one against zero would decide that neither image was the duplicate |
 | `openkal.exec` | a mapping obtained writable and made executable afterwards, which is the only order this system permits. The instruction-cache maintenance is **not** performed here: `__builtin___clear_cache` becomes a call to `___clear_cache` in the compiler's support library on `arm64`, and this implementation is reachable from a program that carries no other runtime. The specification places that maintenance upon the program |
 
@@ -257,6 +257,33 @@ symbol carries one more underscore than its C name, so `_pthread_self` is
 `__pthread_self` in `port/libSystem.tbd` while the two `_np` names are not ---
 measured by linking a program that calls the enquiry and reading what the linker
 asked for, which is also how the stub's list was produced.
+
+## Contexts that wait for one thing
+
+Readiness is reported to every context that waits for one thing, and what is there is had by one of them. A bounded operation
+(clause 6.6) is therefore a wait for the report and a transfer that does not wait, for as long as one finds nothing and the
+bound is not over. `O_NONBLOCK` is not set: it belongs to the open file, which other holders share.
+
+| Descriptor | The transfer that does not wait |
+|---|---|
+| a socket | `recv` with `MSG_DONTWAIT`; `send` with the kernel's `MSG_NBIO` beside it, since `MSG_DONTWAIT` alone lets a send wait |
+| a terminal | the same terminal opened once more, without waiting, by its name (`F_GETPATH`) |
+| a listener | made with `O_NONBLOCK`: it is this module's alone |
+| a pipe, a named pipe, a terminal's master side | none: the contexts of this program take turns |
+| a file of a volume | the ordinary call |
+
+**The turns.** One context at a time looks again and makes the ordinary call. A read takes what is there, so after the look it
+does not wait; a write is made in pieces of no more than `PIPE_BUF`, the room a report stands for. `kal_stream_read` and
+`kal_stream_write` wait inside the call and say so: while one of them is at a descriptor, whoever has a bound takes nothing
+there, and that call has what comes.
+
+**What is not held.**
+
+- Where the turns are, another program that holds the same end of a pipe, or this program reading or writing it past openkal,
+  can take what was seen between the look and the call, which then waits past the bound.
+- A terminal's master side may report room for less than a piece.
+- A file of a volume waits for its device or for who holds the volume.
+- A message whose sender is held with a part of it sent, where the system gave the connection less than a message's buffer.
 
 ## Conformance
 

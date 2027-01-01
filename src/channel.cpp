@@ -36,6 +36,7 @@
 #include "rights.h"
 #include "lent.h"
 #include "sandbox.h"
+#include "handing.h"
 #include <openkal/conn.h>
 #include <openkal/memory.h>
 #include <openkal/types.h>
@@ -46,6 +47,9 @@ constexpr okm_long nr_recvmsg = 27, nr_sendmsg = 28, nr_socketpair = 135;
 constexpr okm_long af_unix = 1, scm_rights = 1, so_type = 0x1008, so_nosigpipe = 0x1022,
                    so_sndbuf = 0x1001, so_rcvbuf = 0x1002;
 constexpr okm_long msg_peek = 0x2, msg_ctrunc = 0x20, msg_waitall = 0x40;
+// This system lets a send wait for room though MSG_DONTWAIT asks it not to (measured, 15.5); MSG_NBIO is the
+// kernel's own name for one that does not.
+constexpr okm_long msg_dontwait = 0x80, msg_no_wait = msg_dontwait | 0x20000;
 
 constexpr kal_uintptr kMaxBytes = 65536;
 constexpr kal_uintptr kMaxHandles = 64;
@@ -295,10 +299,14 @@ int okm_channel_send_part(kal_conn c, const void* bytes, kal_uintptr len, const 
     m.iovlen = part_of(whole, *moved, within(okm_channel_size(len, count, *with) - *moved, room, m.controllen), part);
     okm_long r;
     const okm::quietly without_signal(fd);
+    if (m.control != nullptr) for (kal_uintptr i = 0; i < count; ++i) okm::handing::goes(carried[i]);
     do {
-        r = okm::sys(nr_sendmsg, fd, reinterpret_cast<okm_long>(&m), 0);
+        r = okm::sys(nr_sendmsg, fd, reinterpret_cast<okm_long>(&m), room != ~kal_uintptr{0} ? msg_no_wait : 0);
     } while (okm::interrupted(r));
-    if (okm::failed(r)) return okm::translate(r);
+    if (okm::failed(r)) {
+        if (m.control != nullptr) for (kal_uintptr i = 0; i < count; ++i) okm::handing::stays(carried[i]);
+        return okm::translate(r);
+    }
     *moved += static_cast<kal_uintptr>(r);
     return kal_ok;
 }
@@ -317,7 +325,7 @@ kal_uintptr okm_channel_next(kal_conn c, kal_uintptr there) {
     peek.iov = iov;
     peek.iovlen = 1;
     do {
-        r = okm::sys(nr_recvmsg, fd, reinterpret_cast<okm_long>(&peek), msg_peek);
+        r = okm::sys(nr_recvmsg, fd, reinterpret_cast<okm_long>(&peek), msg_peek | msg_dontwait);
     } while (okm::interrupted(r));
     if (r != sizeof sizes || !are_sizes(sizes)) return 0;
     return okm_channel_size(sizes[0], sizes[1] & kCountMask, { nullptr, sizes[1] >> kTextsAt });
@@ -390,7 +398,7 @@ int okm_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* 
         return kal_err_io;
     }
     kal_uintptr read = 0;
-    for (kal_uintptr i = 0; i < n; ++i) okm::sys(okm::nr_fcntl, received[i], okm::f_setfd, okm::fd_cloexec);
+    for (kal_uintptr i = 0; i < n; ++i) okm::sys(okm::nr_fcntl, received[i], okm::f_setfd, okm::fd_cloexec), okm::handing::taken(received[i]);
     for (kal_uintptr i = 0; i < n; ++i) {
         const kal_uintptr h = take(head[2 + i], received[i], (head[2 + i] & kKindMask) == KAL_KIND_DIR ? next_of(with, read) : "");
         if (h != 0 || kind_received(head[2 + i] & kKindMask) == KAL_KIND_STREAM_OWNED) {
@@ -433,17 +441,17 @@ int okm_channel_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_l
 int okm_channel_accept(kal_listener l, kal_conn* out) {
     const int fd = okm::unpack(l.h);
     if (fd < 0 || out == nullptr) return kal_err_invalid;
-    for (;;) {
-        const okm_long r = okm::sys(okm::nr_accept, fd, 0, 0);
-        if (okm::interrupted(r)) continue;
-        if (okm::failed(r)) return okm::translate(r);
-        if (!prepare(static_cast<int>(r))) {
-            okm::sys(okm::nr_close, r);
-            return kal_err_io;
-        }
-        out->h = okm::pack(static_cast<int>(r));
-        return kal_ok;
+    okm_long r;
+    do r = okm::sys(okm::nr_accept, fd, 0, 0); while (okm::interrupted(r));
+    if (okm::failed(r)) return okm::translate(r);
+    // It has its listener's flags, which do not wait (net.cpp).
+    okm::sys(okm::nr_fcntl, r, okm::f_setfl, 0);
+    if (!prepare(static_cast<int>(r))) {
+        okm::sys(okm::nr_close, r);
+        return kal_err_io;
     }
+    out->h = okm::pack(static_cast<int>(r));
+    return kal_ok;
 }
 
 int okm_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, okm_u64 ns, kal_conn* out) {
@@ -495,10 +503,14 @@ int okm_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle
     iov[0].len = within(len, room, m.controllen);
     okm_long r;
     const okm::quietly without_signal(fd);
+    for (kal_uintptr i = 0; i < count; ++i) okm::handing::goes(carried[i]);
     do {
-        r = okm::sys(nr_sendmsg, fd, reinterpret_cast<okm_long>(&m), 0);
+        r = okm::sys(nr_sendmsg, fd, reinterpret_cast<okm_long>(&m), room != ~kal_uintptr{0} ? msg_no_wait : 0);
     } while (okm::interrupted(r));
-    if (okm::failed(r)) return okm::translate(r);
+    if (okm::failed(r)) {
+        for (kal_uintptr i = 0; i < count; ++i) okm::handing::stays(carried[i]);
+        return okm::translate(r);
+    }
     *sent = static_cast<kal_uintptr>(r);
     return kal_ok;
 }
@@ -506,7 +518,7 @@ int okm_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle
 // Bytes, and the descriptors that arrived with them, each received as a file (the peer conveys no
 // kind). With no room for handles, what arrives beside the bytes is released here.
 int okm_stream_receive(int fd, void* bytes, kal_uintptr room, kal_uintptr* got,
-                       kal_handle* handles, kal_uintptr slots, kal_uintptr* count) {
+                       kal_handle* handles, kal_uintptr slots, kal_uintptr* count, bool wait) {
     if (fd < 0 || got == nullptr || count == nullptr || (room > 0 && bytes == nullptr)
         || (slots > 0 && handles == nullptr))
         return kal_err_invalid;
@@ -520,7 +532,7 @@ int okm_stream_receive(int fd, void* bytes, kal_uintptr room, kal_uintptr* got,
     m.controllen = sizeof control;
     okm_long r;
     do {
-        r = okm::sys(nr_recvmsg, fd, reinterpret_cast<okm_long>(&m), 0);
+        r = okm::sys(nr_recvmsg, fd, reinterpret_cast<okm_long>(&m), wait ? 0 : msg_dontwait);
     } while (okm::interrupted(r));
     if (okm::failed(r)) return okm::translate(r);
     *got = static_cast<kal_uintptr>(r);
@@ -534,6 +546,7 @@ int okm_stream_receive(int fd, void* bytes, kal_uintptr room, kal_uintptr* got,
             for (kal_uintptr i = 0; i < n; ++i) {
                 if (slots == 0) { okm::sys(okm::nr_close, received[i]); continue; }
                 okm::sys(okm::nr_fcntl, received[i], okm::f_setfd, okm::fd_cloexec);
+                okm::handing::taken(received[i]);
                 handles[i] = kal_handle{ KAL_KIND_FILE, okm::pack(received[i]) };
             }
             if (slots > 0) *count = n;

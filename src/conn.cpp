@@ -9,6 +9,7 @@
 #include "sys.h"
 #include "handle.h"
 #include "internal.h"
+#include "without_waiting.h"
 
 namespace {
 
@@ -31,6 +32,11 @@ int marked(int e, kal_uintptr& h) {
 }
 
 }  // namespace
+
+int okm::accept_now(kal_listener l, kal_conn* out) {
+    if (message_conn(l.h)) return marked(okm_channel_accept(kal_listener{ conn_word(l.h) }, out), out->h);
+    return okm_net_accept(l, out);
+}
 
 extern "C" {
 
@@ -59,8 +65,14 @@ int kal_conn_listen(kal_uintptr shape, const kal_place* at, kal_listener* out) {
 
 int kal_conn_accept(kal_listener l, kal_conn* out) {
     if (out == nullptr) return kal_err_invalid;
-    if (okm::message_conn(l.h)) return marked(okm_channel_accept(kal_listener{ okm::conn_word(l.h) }, out), out->h);
-    return okm_net_accept(l, out);
+    const int fd = okm::unpack(okm::conn_word(l.h));
+    if (fd < 0) return kal_err_invalid;
+    for (unsigned missed = 0;;) {
+        const int e = okm::accept_now(l, out);
+        if (e != kal_err_again) return e;
+        if (const int rc = okm::await(fd, okm::poll_in, 0); rc != kal_ok) return rc;
+        okm::step_back(++missed, 0);
+    }
 }
 
 int kal_conn_open(kal_uintptr shape, const kal_place* at, kal_conn* out) { return okm_conn_open(shape, at, 0, out); }
@@ -102,16 +114,34 @@ int kal_conn_send(kal_conn l, const kal_message* m, kal_uintptr* sent) {
     return okm_stream_send(fd, m->bytes, m->len, m->handles, m->count, ~kal_uintptr{0}, sent);
 }
 
-int kal_conn_recv(kal_conn l, kal_message* m) {
+int kal_conn_recv(kal_conn l, kal_message* m) { return okm_conn_recv(l, m, true); }
+
+int okm_conn_recv(kal_conn l, kal_message* m, bool wait) {
     if (m == nullptr || m->size < sizeof(kal_message)) return kal_err_invalid;
     kal_uintptr got = 0, count = 0;
     int e;
     if (okm::message_conn(l.h)) {
-        e = okm_channel_receive(kal_conn{ okm::conn_word(l.h) }, m->bytes, m->len, &got, m->handles, m->count, &count);
+        // A MESSAGE IS READ FROM A STREAM IN PARTS, its sizes first: a second receive between two of them would
+        // take one message's bytes for another's. So several contexts that wait for messages of one connection
+        // wait for a report, and one at a time takes a message. A queue has the turn already (event.cpp).
+        const int fd = okm::unpack(okm::conn_word(l.h));
+        if (fd < 0) return kal_err_invalid;
+        for (unsigned missed = 0;;) {
+            if (wait) {
+                if (const int rc = okm::await(fd, okm::poll_in, 0); rc != kal_ok) return rc;
+                if (!okm::claim_alone(fd, okm::way::in)) { okm::step_back(++missed, 0); continue; }
+                // Another had the message that was reported.
+                okm::kpollfd p{ fd, okm::poll_in, 0 };
+                if (okm::sys(okm::nr_poll, reinterpret_cast<okm_long>(&p), 1, 0) == 0) { okm::unclaim(fd, okm::way::in); continue; }
+            }
+            e = okm_channel_receive(kal_conn{ okm::conn_word(l.h) }, m->bytes, m->len, &got, m->handles, m->count, &count);
+            if (wait) { okm::unclaim(fd, okm::way::in); okm::event_taken(fd); }
+            break;
+        }
     } else {
         const int fd = okm::unpack(l.h);
         if (fd < 0) return kal_err_invalid;
-        e = okm_stream_receive(fd, m->bytes, m->len, &got, m->handles, m->count, &count);
+        e = okm_stream_receive(fd, m->bytes, m->len, &got, m->handles, m->count, &count, wait);
     }
     if (e == kal_ok || e == kal_err_no_space) {
         m->len = got;
