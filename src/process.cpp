@@ -1446,9 +1446,10 @@ bool arm_one(int signo) {
 //
 // THE REQUESTS WAIT WHILE THE COPY IS MADE: one that came between the kernel's
 // copy and `forget_requests' was counted on the word, which that sets back, and
-// was lost.
+// was lost. They wait whether or not they were taken over, for another context
+// may be doing it now: a loader takes them on a context of its own as the
+// program begins.
 extern "C++" bool okm::hold_requests(unsigned int& before) {
-    if (__atomic_load_n(&g_stop_armed, __ATOMIC_ACQUIRE) == 0) return false;
     const unsigned int these = 1u << 14 | 1u << 1 | 1u;
     return !failed(sys(nr_sigprocmask, 1 /* SIG_BLOCK */, reinterpret_cast<okm_long>(&these),
                        reinterpret_cast<okm_long>(&before)));
@@ -1479,12 +1480,14 @@ extern "C++" void okm::forget_requests() {
 const kal_u32* kal_process_stop_requested(void) {
     if (okm::lent()) return nullptr;
 #if defined(__aarch64__)
-    // THREE STATES AND NOT TWO: not yet tried, armed, refused. A second
-    // caller must be told what the first found rather than arming again --- and
-    // must not be told `not yet tried' while the first is still inside the
-    // installation.
+    // FOUR STATES: not yet tried, being armed (2), armed, refused. A second
+    // caller is told what the first found rather than arming again; one that
+    // comes while it is being armed does the same once more, which changes
+    // nothing. A copy made in between is told by it that there is something to
+    // undo (`forget_requests', 0.25.12).
     int state = __atomic_load_n(&g_stop_armed, __ATOMIC_ACQUIRE);
-    if (state == 0) {
+    if (state == 0 || state == 2) {
+        __atomic_store_n(&g_stop_armed, 2, __ATOMIC_RELEASE);
         // SIGTERM is the one `kal_process_terminate' sends here; SIGINT is what
         // an interactive stream delivers; SIGHUP is the terminal that started
         // the program closing (0.15.1). All are requests to end, which is the
