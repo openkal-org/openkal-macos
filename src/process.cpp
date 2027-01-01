@@ -1280,7 +1280,7 @@ void okm_pipe_close(kal_stream s) {
     // program.
     const okm_long fd = static_cast<okm_long>(s.h);
     if (fd < 3) return;
-    okm::sys(okm::nr_close, fd);
+    okm::handing::close(static_cast<int>(fd));
 }
 
 // Starting a program that receives exactly the directories named.

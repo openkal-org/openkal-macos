@@ -2,6 +2,7 @@
 // clause 7.27). This system's rules ask at each name who may reach it, and not who opened the directory, so until 0.25.10 a
 // directory that came in a message could be named and not looked into.
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <fcntl.h>
 #include <string>
@@ -174,6 +175,10 @@ UTest later{"a_confined_program_uses_a_directory_it_is_handed_later", [] {
     expect(fatal(passed.size() == 1));
     expect(sends(far, passed));
     one.ends_with(40);
+    // It could say that it has the connection (src/handing.h), or this would wait for it.
+    const auto from = std::chrono::steady_clock::now();
+    kal::conn::close(two);
+    expect(std::chrono::steady_clock::now() - from < std::chrono::milliseconds{10});
 }};
 
 // It opens what it is held off, which its rules let it, says it may do all with it, and is handed it back by a program that is not held.

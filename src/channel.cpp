@@ -36,6 +36,7 @@
 #include "rights.h"
 #include "lent.h"
 #include "sandbox.h"
+#include "handing.h"
 #include <openkal/conn.h>
 #include <openkal/memory.h>
 #include <openkal/types.h>
@@ -298,10 +299,14 @@ int okm_channel_send_part(kal_conn c, const void* bytes, kal_uintptr len, const 
     m.iovlen = part_of(whole, *moved, within(okm_channel_size(len, count, *with) - *moved, room, m.controllen), part);
     okm_long r;
     const okm::quietly without_signal(fd);
+    if (m.control != nullptr) for (kal_uintptr i = 0; i < count; ++i) okm::handing::goes(carried[i]);
     do {
         r = okm::sys(nr_sendmsg, fd, reinterpret_cast<okm_long>(&m), room != ~kal_uintptr{0} ? msg_no_wait : 0);
     } while (okm::interrupted(r));
-    if (okm::failed(r)) return okm::translate(r);
+    if (okm::failed(r)) {
+        if (m.control != nullptr) for (kal_uintptr i = 0; i < count; ++i) okm::handing::stays(carried[i]);
+        return okm::translate(r);
+    }
     *moved += static_cast<kal_uintptr>(r);
     return kal_ok;
 }
@@ -393,7 +398,7 @@ int okm_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* 
         return kal_err_io;
     }
     kal_uintptr read = 0;
-    for (kal_uintptr i = 0; i < n; ++i) okm::sys(okm::nr_fcntl, received[i], okm::f_setfd, okm::fd_cloexec);
+    for (kal_uintptr i = 0; i < n; ++i) okm::sys(okm::nr_fcntl, received[i], okm::f_setfd, okm::fd_cloexec), okm::handing::taken(received[i]);
     for (kal_uintptr i = 0; i < n; ++i) {
         const kal_uintptr h = take(head[2 + i], received[i], (head[2 + i] & kKindMask) == KAL_KIND_DIR ? next_of(with, read) : "");
         if (h != 0 || kind_received(head[2 + i] & kKindMask) == KAL_KIND_STREAM_OWNED) {
@@ -498,10 +503,14 @@ int okm_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle
     iov[0].len = within(len, room, m.controllen);
     okm_long r;
     const okm::quietly without_signal(fd);
+    for (kal_uintptr i = 0; i < count; ++i) okm::handing::goes(carried[i]);
     do {
         r = okm::sys(nr_sendmsg, fd, reinterpret_cast<okm_long>(&m), room != ~kal_uintptr{0} ? msg_no_wait : 0);
     } while (okm::interrupted(r));
-    if (okm::failed(r)) return okm::translate(r);
+    if (okm::failed(r)) {
+        for (kal_uintptr i = 0; i < count; ++i) okm::handing::stays(carried[i]);
+        return okm::translate(r);
+    }
     *sent = static_cast<kal_uintptr>(r);
     return kal_ok;
 }
@@ -537,6 +546,7 @@ int okm_stream_receive(int fd, void* bytes, kal_uintptr room, kal_uintptr* got,
             for (kal_uintptr i = 0; i < n; ++i) {
                 if (slots == 0) { okm::sys(okm::nr_close, received[i]); continue; }
                 okm::sys(okm::nr_fcntl, received[i], okm::f_setfd, okm::fd_cloexec);
+                okm::handing::taken(received[i]);
                 handles[i] = kal_handle{ KAL_KIND_FILE, okm::pack(received[i]) };
             }
             if (slots > 0) *count = n;

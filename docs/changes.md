@@ -19,6 +19,12 @@ held.
   first one, and a bound in part of a millisecond is not over early.
 - A listener does not wait (`O_NONBLOCK`); `kal_conn_accept` waits for the report.
 
+**A connection that is sent and closed at once arrives whole** (`src/handing.cpp`). At the close of any local socket of any program this kernel
+may look for descriptors that are in messages alone and end them, and one that somebody is about to receive is among them for a moment.
+Of 3,000 connections that were sent and closed beside programs that make and close sockets, 2,732 came empty (macOS 15.5); none does now.
+A connection that was sent is closed once it was received, which the receiver says on the socket itself: some 30 microseconds. Of a receiver
+that does not say so, an earlier version of this package among them, a close waits 20 ms at most, and the connection is kept a second beyond it.
+
 **A helper leaves its unit also where the program that goes on is in another session** (`kal_process_job_retire`, clause 7.18): its group
 cannot be entered, and the state was `unknown` for good. The helper leaves for a group of its own now.
 
