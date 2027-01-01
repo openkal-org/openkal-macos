@@ -1435,6 +1435,45 @@ bool arm_one(int signo) {
 
 }  // namespace
 
+// A COPY OF THE PROGRAM HAS TAKEN NOTHING OVER (0.25.12, with openkal-linux
+// 0.28.19). The handler is the kernel's to copy with the address space, and
+// whoever waits upon the word is not: of the program's contexts the copy has
+// the one that made it. So a request to the copy changed a word nobody looked
+// at, and the copy went on. Taking requests over is what a program does by
+// asking for the word (process.h, 0.17), and the copy is another program: until
+// it asks, a request ends it. Only what this file arranged is undone; a program
+// that arranged one itself since keeps it.
+//
+// THE REQUESTS WAIT WHILE THE COPY IS MADE: one that came between the kernel's
+// copy and `forget_requests' was counted on the word, which that sets back, and
+// was lost.
+extern "C++" bool okm::hold_requests(unsigned int& before) {
+    if (__atomic_load_n(&g_stop_armed, __ATOMIC_ACQUIRE) == 0) return false;
+    const unsigned int these = 1u << 14 | 1u << 1 | 1u;
+    return !failed(sys(nr_sigprocmask, 1 /* SIG_BLOCK */, reinterpret_cast<okm_long>(&these),
+                       reinterpret_cast<okm_long>(&before)));
+}
+
+extern "C++" void okm::let_requests(const unsigned int& before) {
+    sys(nr_sigprocmask, 3 /* SIG_SETMASK */, reinterpret_cast<okm_long>(&before), 0);
+}
+
+extern "C++" void okm::forget_requests() {
+#if defined(__aarch64__)
+    if (__atomic_load_n(&g_stop_armed, __ATOMIC_ACQUIRE) == 0) return;
+    constexpr int kTaken[] = {15, 2, 1};
+    for (const int signo : kTaken) {
+        struct { void (*handler)(int); unsigned int mask; int flags; } had{};
+        if (failed(sys(nr_sigaction, signo, 0, reinterpret_cast<okm_long>(&had))) || had.handler != &stop_handler) continue;
+        const macos_sigaction by_default{};
+        sys(nr_sigaction, signo, reinterpret_cast<okm_long>(&by_default), 0);
+    }
+    g_stop_word = 0;
+    g_stop_signal = 0;
+    __atomic_store_n(&g_stop_armed, 0, __ATOMIC_RELEASE);
+#endif
+}
+
 // NEVER IN ANOTHER'S PROCESS (0.25.7): how a request to end is treated is that program's,
 // and taking it over would leave the program running after it was asked to end.
 const kal_u32* kal_process_stop_requested(void) {

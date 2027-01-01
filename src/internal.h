@@ -37,6 +37,12 @@ void event_taken(int fd);
 // process.cpp: how a started program ended, where it has (`ended').
 int child_outcome(okm_long pid, bool block, int* status, int* terminated, bool& ended);
 
+// process.cpp: while a copy of the program is made the requests to end that were taken over wait, and in the copy
+// they are taken over no more. `hold_requests': whether `before' holds what `let_requests' is given.
+bool hold_requests(unsigned int& before);
+void let_requests(const unsigned int& before);
+void forget_requests();
+
 }  // namespace okm
 
 extern "C" {
