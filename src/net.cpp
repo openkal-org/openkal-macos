@@ -37,6 +37,11 @@ int fd_of(kal_listener l) { return okm::unpack(l.h); }
 void close_on_exec(okm_long fd) {
     okm::sys(okm::nr_fcntl, fd, okm::f_setfd, okm::fd_cloexec);
 }
+// A LISTENER DOES NOT WAIT (O_NONBLOCK, of an open file that is this module's alone): several contexts may be
+// told of one connection, and whoever finds it gone waits for the next report. This kernel gives the flag to
+// what is accepted, which waits as a connection does.
+okm_long waits_not(okm_long fd) { return okm::sys(okm::nr_fcntl, fd, okm::f_setfl, okm::o_nonblock); }
+void waits_again(okm_long fd) { okm::sys(okm::nr_fcntl, fd, okm::f_setfl, 0); }
 
 int report_address(okm_long call, int fd, kal_endpoint* out) {
     if (out == nullptr) return kal_err_invalid;
@@ -187,6 +192,7 @@ int listen_at(kal_dir base, const char* name, kal_uintptr len, kal_uintptr& out)
     okm_long r = (strict ? local_name(own, sizeof own - 1) : local_name(name, len)).in(dir, nr_bind, fd);
     if (!failed(r)) {
         r = sys(nr_listen, fd, 128);
+        if (!failed(r)) r = waits_not(fd);
         if (strict) {
             const terminated t(name, len);
             if (!failed(r)) r = sys(nr_renameatx_np, dir, reinterpret_cast<okm_long>(own), dir, reinterpret_cast<okm_long>(t.buf), rename_excl);
@@ -295,7 +301,7 @@ int okm_net_listen(const kal_endpoint* local, kal_listener* out) {
 
     // The backlog the kernel is asked for. A number rather than a name, because
     // this interface does not expose one and a caller has no way to state it.
-    if (const okm_long r = okm::sys(okm::nr_listen, fd, 128); okm::failed(r)) {
+    if (okm_long r = okm::sys(okm::nr_listen, fd, 128); okm::failed(r) || okm::failed(r = waits_not(fd))) {
         okm::sys(okm::nr_close, fd);
         return okm::translate(r);
     }
@@ -310,15 +316,14 @@ int okm_net_accept(kal_listener l, kal_conn* out) {
     const int fd = fd_of(l);
     if (fd < 0) return kal_err_invalid;
 
-    for (;;) {
-        const okm_long r = okm::sys(okm::nr_accept, fd, 0, 0);
-        if (okm::interrupted(r)) continue;
-        if (okm::failed(r)) return okm::translate(r);
-        close_on_exec(r);
-        out->h = okm::pack(static_cast<int>(r));
-        if (out->h == 0) { okm::sys(okm::nr_close, r); return kal_err_no_memory; }
-        return kal_ok;
-    }
+    okm_long r;
+    do r = okm::sys(okm::nr_accept, fd, 0, 0); while (okm::interrupted(r));
+    if (okm::failed(r)) return okm::translate(r);
+    close_on_exec(r);
+    waits_again(r);
+    out->h = okm::pack(static_cast<int>(r));
+    if (out->h == 0) { okm::sys(okm::nr_close, r); return kal_err_no_memory; }
+    return kal_ok;
 }
 
 kal_stream okm_net_stream(kal_conn c) {

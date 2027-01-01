@@ -1,4 +1,5 @@
 #include "sys.h"
+#include "without_waiting.h"
 #include "internal.h"
 #include <openkal/space.h>
 
@@ -105,6 +106,7 @@ int kal_space_start(void (*entry)(void*), void* arg, void* stack_top,
 
     if (is_duplicate) {
         in_the_copy();
+        okm::forget_turns();
         entry(arg);
         // THE ENTRY IS NOT REQUIRED TO RETURN, AND IF IT DOES THE CONTEXT ENDS.
         //

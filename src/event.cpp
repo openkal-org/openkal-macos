@@ -8,8 +8,10 @@
 // operations and their filters in the kqueue, and no context of its own. A post rings the
 // queue's own user filter.
 //
-// WHAT IS PERFORMED NEVER BLOCKS. A read after readiness returns what is there. A write moves at
-// most the room the filter reported (its `data') at each report and keeps its place, so it
+// WHAT IS PERFORMED DOES NOT WAIT (without_waiting.h). Another context may have had what was
+// reported, or filled the room --- several may wait for one thing (clause 6.6) --- and the wait
+// here has a bound of its own, so an operation that finds nothing stays submitted until the next
+// report. A write moves what there is room for at each report and keeps its place, so it
 // completes once with the whole buffer or with the condition that stopped it, as kal_stream_write
 // does (clauses 7.4, 7.24); so does a message's send, and one cancelled after a part of it had left
 // ends the connection's sending, so that its peer finds the end and not the next message's bytes. A
@@ -36,6 +38,7 @@
 #include "handle.h"
 #include "internal.h"
 #include "lent.h"
+#include "without_waiting.h"
 #include <openkal/event.h>
 #include <openkal/fs.h>
 #include <openkal/conn.h>
@@ -172,51 +175,66 @@ bool regular(int fd) {
     return !okm::failed(r) && (okm::stat_mode(st) & 0170000u) == 0100000u;
 }
 
+// What has come on a socket and is not read (FIONREAD).
+okm_uptr come(int fd) {
+    int n = 0;
+    return okm::failed(okm::sys(okm::nr_ioctl, fd, 0x4004667f, reinterpret_cast<okm_long>(&n))) || n < 0 ? 0 : static_cast<okm_uptr>(n);
+}
+
 // THE OPERATION, PERFORMED NOW THAT ITS FILTER REPORTED (or at submission, above). `room' is what
 // the filter reported, the bytes there are or the bytes there is room for; ~0 where nothing bounds
 // it, or the other end has gone. Completes it and releases its slot; the caller holds the lock.
-void perform(queue* q, op& o, okm_uptr room) {
+//
+// False where nothing moved: another context had what was reported, or took the room, and the
+// operation stays submitted. `taken' is the descriptor a message was received from.
+bool perform(queue* q, op& o, okm_uptr room, int& taken) {
     kal_intptr result = 0;
     kal_uintptr word = 0, count = 0;
     switch (o.kind) {
         case op_kind::read: {
             okm_long r;
-            do r = okm::sys(okm::nr_read, o.ident, reinterpret_cast<okm_long>(o.buf), static_cast<okm_long>(o.len));
+            do r = okm::take_now(o.ident, o.buf, o.len);
             while (okm::interrupted(r));
+            if (r == -okm::e_again) return false;
             result = okm::failed(r) ? -okm::translate(r) : static_cast<kal_intptr>(r);
             break;
         }
         case op_kind::write: {
-            // The room reported now; the rest at the next report (clause 7.4: the whole buffer, or
-            // the condition that prevented it). A file, unbounded, is written whole.
+            // What there is room for now; the rest at the next report (clause 7.4: the whole buffer, or
+            // the condition that prevented it). A file is written whole.
             okm_long r = 0;
-            const okm::quietly without_signal(o.ident);
+            const kal_uintptr had = o.moved;
             while (o.moved < o.len) {
-                const kal_uintptr want = o.len - o.moved;
-                const kal_uintptr n = want < room ? want : room;
-                do r = okm::sys(okm::nr_write, o.ident, reinterpret_cast<okm_long>(static_cast<const char*>(o.buf) + o.moved),
-                                static_cast<okm_long>(n));
+                do r = okm::give_now(o.ident, static_cast<const char*>(o.buf) + o.moved, o.len - o.moved);
                 while (okm::interrupted(r));
-                if (okm::failed(r)) break;
+                if (okm::failed(r) || r == 0) break;
                 o.moved += static_cast<kal_uintptr>(r);
-                if (room != ~okm_uptr{0}) {
-                    if (o.moved < o.len) return;   // the rest at the next report
-                    break;
-                }
             }
-            if (r == -okm::e_again) return;   // full again: waits on with its place kept
+            if (r == -okm::e_again) return o.moved != had;   // full again: waits on with its place kept
             result = okm::failed(r) ? -okm::translate(r) : static_cast<kal_intptr>(o.len);
             break;
         }
         case op_kind::recv: {
-            if (okm::message_conn(o.word) && room != ~okm_uptr{0}) {
-                const kal_uintptr next = okm_channel_next(kal_conn{ okm::conn_word(o.word) }, room);
-                if (next > room) {   // the rest of it at the next report
-                    change(q->kq, static_cast<okm_uptr>(o.ident), filt_read, ev_add, note_lowat, static_cast<okm_long>(next));
-                    return;
+            int e;
+            if (!okm::message_conn(o.word)) {
+                e = okm_conn_recv(kal_conn{ o.word }, o.msg, false);
+                if (e == kal_err_again) return false;
+            } else {
+                // One receive at a time takes a message (conn.cpp): what has come is looked at with the turn held.
+                if (!okm::claim_alone(o.ident, okm::way::in)) return false;
+                if (room != ~okm_uptr{0}) {
+                    const okm_uptr there = come(o.ident);
+                    const kal_uintptr next = there == 0 ? 1 : okm_channel_next(kal_conn{ okm::conn_word(o.word) }, there);
+                    if (next > there) {   // none, or the rest of it, at the next report
+                        change(q->kq, static_cast<okm_uptr>(o.ident), filt_read, ev_add, note_lowat, static_cast<okm_long>(next));
+                        okm::unclaim(o.ident, okm::way::in);
+                        return false;
+                    }
                 }
+                e = okm_conn_recv(kal_conn{ o.word }, o.msg, false);
+                okm::unclaim(o.ident, okm::way::in);
+                taken = o.ident;
             }
-            const int e = kal_conn_recv(kal_conn{ o.word }, o.msg);
             result = e == kal_ok ? static_cast<kal_intptr>(o.msg->len) : -e;
             count = e == kal_ok ? o.msg->count : 0;
             break;
@@ -224,16 +242,20 @@ void perform(queue* q, op& o, okm_uptr room) {
         case op_kind::send: {
             const kal_message& m = *o.msg;
             const bool message = okm::message_conn(o.word);
-            const int e = message ? okm_channel_send_part(kal_conn{ okm::conn_word(o.word) }, m.bytes, m.len, m.handles, m.count, &o.with, room, &o.moved)
-                                  : okm_stream_send(o.ident, m.bytes, m.len, m.handles, m.count, room, &o.moved);
+            const kal_uintptr had = o.moved;
+            // Never ~0: the queue's sends do not wait.
+            const okm_uptr within = room != ~okm_uptr{0} ? room : ~okm_uptr{0} - 1;
+            const int e = message ? okm_channel_send_part(kal_conn{ okm::conn_word(o.word) }, m.bytes, m.len, m.handles, m.count, &o.with, within, &o.moved)
+                                  : okm_stream_send(o.ident, m.bytes, m.len, m.handles, m.count, within, &o.moved);
             if (e == kal_err_again || (e == kal_ok && message && o.moved < okm_channel_size(m.len, m.count, o.with)))
-                return;   // the rest at the next report
+                return o.moved != had;   // the rest at the next report
             result = e != kal_ok ? -e : static_cast<kal_intptr>(message ? m.len : o.moved);
             break;
         }
         case op_kind::accept: {
             kal_conn c{};
-            const int e = kal_conn_accept(kal_listener{ o.word }, &c);
+            const int e = okm::accept_now(kal_listener{ o.word }, &c);
+            if (e == kal_err_again) return false;   // another accepted what was reported
             result = e == kal_ok ? 0 : -e;
             word = e == kal_ok ? c.h : 0;
             break;
@@ -251,6 +273,7 @@ void perform(queue* q, op& o, okm_uptr room) {
     const kal_u64 tag = o.tag;
     drop(q, o);
     finish(q, tag, result, word, count);
+    return true;
 }
 
 // One more operation. kal_err_again where one already waits upon the same source in the same
@@ -279,7 +302,8 @@ int submit(kal_event qh, op o) {
     // A regular file: its filter would not report the end. Performed now; its completion waits
     // for the next wait.
     if (o.kind != op_kind::exit && o.kind != op_kind::watch && regular(o.ident)) {
-        perform(q, q->ops[slot], ~okm_uptr{0});
+        int taken = -1;
+        perform(q, q->ops[slot], ~okm_uptr{0}, taken);
         spin_unlock(q->lock);
         ring(q);
         return kal_ok;
@@ -288,7 +312,8 @@ int submit(kal_event qh, op o) {
                               o.kind == op_kind::exit ? note_exit : o.kind == op_kind::watch ? note_names : 0);
     if (r == -okm::e_srch && o.kind == op_kind::exit) {
         // The program ended before its filter was added; its record is kept, so the wait is at once.
-        perform(q, q->ops[slot], 0);
+        int taken = -1;
+        perform(q, q->ops[slot], 0, taken);
         spin_unlock(q->lock);
         ring(q);
         return kal_ok;
@@ -305,6 +330,22 @@ int submit(kal_event qh, op o) {
 }  // namespace
 
 namespace okm {
+
+// A MESSAGE WAS TAKEN FROM `fd'. A queue may have asked to be told once the whole of it had come (NOTE_LOWAT),
+// and the next one may be shorter: every queue's filter asks for the first byte again, or a message would lie
+// before a context that is asleep (clause 6.6).
+void event_taken(int fd) {
+    if (!__atomic_load_n(&g_queues, __ATOMIC_ACQUIRE)) return;
+    spin_lock(g_lock);
+    for (queue* q = g_queues; q; q = q->next) {
+        spin_lock(q->lock);
+        for (kal_uintptr i = 0; i < q->ops_cap; ++i)
+            if (const op& o = q->ops[i]; o.used && o.kind == op_kind::recv && o.ident == fd)
+                change(q->kq, static_cast<okm_uptr>(fd), filt_read, ev_add, note_lowat, 1);
+        spin_unlock(q->lock);
+    }
+    spin_unlock(g_lock);
+}
 
 // Before a source is released: its operations, in every queue, complete with kal_err_closed.
 // (internal.h).
@@ -475,6 +516,8 @@ kal_intptr kal_event_wait(kal_event qh, kal_completion* out, kal_uintptr count, 
     if (__atomic_exchange_n(&q->waiting, 1, __ATOMIC_ACQUIRE)) return -kal_err_again;
     const kal_u64 began = kal_time_monotonic();
     kal_intptr handed = 0;
+    bool looked = false;   // the queue was asked once, which a bound of nothing asks for and no more
+    unsigned missed = 0;   // reports in a row after which nothing moved
     for (;;) {
         spin_lock(q->lock);
         if (q->ready_n) {
@@ -490,7 +533,7 @@ kal_intptr kal_event_wait(kal_event qh, kal_completion* out, kal_uintptr count, 
             handed = static_cast<kal_intptr>(n);
         }
         spin_unlock(q->lock);
-        if (handed || count == 0) break;
+        if (handed || count == 0 || (looked && timeout_ns == 0)) break;
         ktimespec bound{ 0, 0 };
         ktimespec* at = nullptr;
         if (timeout_ns != KAL_EVENT_FOREVER) {
@@ -502,23 +545,28 @@ kal_intptr kal_event_wait(kal_event qh, kal_completion* out, kal_uintptr count, 
             at = &bound;
         }
         kevent_t evs[16];
-        okm_long r;
-        do r = okm::sys(nr_kevent, q->kq, 0, 0, reinterpret_cast<okm_long>(evs), 16, reinterpret_cast<okm_long>(at));
-        while (okm::interrupted(r));
+        const okm_long r = okm::sys(nr_kevent, q->kq, 0, 0, reinterpret_cast<okm_long>(evs), 16, reinterpret_cast<okm_long>(at));
+        if (okm::interrupted(r)) continue;   // with what is left of the bound, read again
+        looked = true;
         if (okm::failed(r)) { __atomic_store_n(&q->waiting, 0, __ATOMIC_RELEASE); return -okm::translate(r); }
+        bool moved = false, idle = false;
         for (okm_long i = 0; i < r; ++i) {
             const kevent_t& e = evs[i];
             if (e.filter == filt_user || (e.flags & ev_error)) continue;
+            int taken = -1;
             spin_lock(q->lock);
             for (kal_uintptr j = 0; j < q->ops_cap; ++j) {
                 op& o = q->ops[j];
                 if (!o.used || o.ident != static_cast<int>(e.ident) || filter_of(o.kind) != e.filter) continue;
-                perform(q, o, (e.flags & ev_eof) ? ~okm_uptr{0} : e.data > 0 ? static_cast<okm_uptr>(e.data) : 1);
+                (perform(q, o, (e.flags & ev_eof) ? ~okm_uptr{0} : e.data > 0 ? static_cast<okm_uptr>(e.data) : 1, taken) ? moved : idle) = true;
                 break;
             }
             spin_unlock(q->lock);
+            if (taken >= 0) okm::event_taken(taken);
         }
-        if (r == 0 && timeout_ns == 0) break;
+        // What is reported and cannot be had yet is reported again at once: a moment passes first.
+        if (idle && !moved) okm::step_back(++missed, timeout_ns == KAL_EVENT_FOREVER ? 0 : began + timeout_ns);
+        else missed = 0;
     }
     __atomic_store_n(&q->waiting, 0, __ATOMIC_RELEASE);
     return handed;
