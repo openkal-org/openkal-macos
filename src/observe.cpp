@@ -489,6 +489,10 @@ void okm::report_abort(const char* msg, okm_uptr len, void* frame) {
     okm::sys(okm::nr_close, beside);
 }
 
+// A STACK THAT IS USED UP is a fault beside the stack pointer, in what lies beneath the stack: nothing else says so here, and
+// a wild address does not fall there but by chance.
+static bool used_up(int signo, okm_uptr at, okm_uptr sp) { return (signo == 11 || signo == 10) && at < sp + 4096 && at + 65536 >= sp; }
+
 extern "C" void okm_fault_handler(int signo, void* info, void* uc) {
     const auto* si = static_cast<const siginfo_head*>(info);
     if (touched(signo, si)) return;
@@ -501,7 +505,8 @@ extern "C" void okm_fault_handler(int signo, void* info, void* uc) {
     }
     const int beside = kept_beside();
     line l;
-    l.s("openkal: fault: ").s(fault_name(signo)).s(" at ").hex(si ? si->addr : 0).s("\n");
+    const bool stack = si && used_up(signo, si->addr, from_context(uc).sp);
+    l.s("openkal: fault: ").s(stack ? "the stack is exhausted" : fault_name(signo)).s(" at ").hex(si ? si->addr : 0).s("\n");
     tell(l, 2, beside);
     tell_frames(from_context(uc), 2, beside);
     if (beside >= 0) okm::sys(okm::nr_close, beside);

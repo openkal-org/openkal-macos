@@ -17,7 +17,13 @@ namespace {
 }
 // Its name is some hundreds of letters as it is written in the file.
 template <class... Any> [[gnu::noinline]] void leads_on(bool fault, const Any&... any) { leads_there(fault); static_cast<void>((any.size() + ... + 0)); }
+[[gnu::noinline]] unsigned down(unsigned depth) {
+    volatile unsigned char room[2048];
+    room[depth % sizeof room] = static_cast<unsigned char>(depth);
+    return down(depth + 1) + room[depth % sizeof room];
+}
 const child kEnds{"ends", [](std::vector<std::string> a) {
+    if (a.at(0) == "stack") return static_cast<int>(down(0) & 1);
     leads_on(a.at(0) == "fault", a, std::map<std::string, std::vector<std::string>>{}, std::set<std::pair<std::string, std::string>>{}, std::map<std::wstring, std::vector<std::u16string>>{});
     return 0;
 }};
@@ -75,6 +81,9 @@ UTest a_report_is_kept{"a_report_is_kept_beside", [] {
     expect(aborted(abort) && abort.files == 1 && abort.kept.starts_with("openkal: abort: it cannot go on\nopenkal:   #0 ") && abort.kept.contains("leads_there") && abort.kept.contains("leads_on") && each_line_is_one(abort.kept)) << abort.kept;
     expect(abort.said == "it cannot go on\n") << "its user reads what it says, and no more" << abort.said;
     std::filesystem::remove_all(reports);
+#if defined(__aarch64__)
+    expect(ends("stack", "").said.starts_with("openkal: fault: the stack is exhausted at ")) << "a stack that is used up is said to be";
+#endif
     // Nobody asked for it, or it cannot be kept: nothing else changes.
     expect(ends("abort", "").said == "it cannot go on\n" && aborted(ends("abort", "/nowhere")));
 }};
