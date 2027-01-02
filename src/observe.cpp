@@ -36,7 +36,7 @@ constexpr bool kHandlers = false;
 
 // --- writing without a C library ------------------------------------------
 struct line {
-    char b[512]; okm_uptr n = 0;
+    char b[2400]; okm_uptr n = 0;    // the name of a file, and that of a function of as many arguments as there are
     line& s(const char* t) { while (*t && n + 1 < sizeof b) b[n++] = *t++; return *this; }
     line& s(const char* t, okm_uptr len) { for (okm_uptr i = 0; i < len && n + 1 < sizeof b; ++i) b[n++] = t[i]; return *this; }
     line& hex(okm_uptr v) {
@@ -255,7 +255,7 @@ void describe_frame(line& l, okm_uptr pc) {
     if (!locate(pc, w)) return;
     const okm_uptr off = pc - w.start + w.offset;
     l.s(" ").s(w.file, w.flen).s("+").hex(off);
-    char name[256]; okm_uptr nlen = 0, delta = 0;
+    char name[1024]; okm_uptr nlen = 0, delta = 0;
     if (symbol_at(w.file, off, name, sizeof name, nlen, delta)) l.s(" ").s(name, nlen).s("+").hex(delta);
 }
 
@@ -453,6 +453,7 @@ int kept_beside() {
 }
 
 void tell(line& l, int first, int second) {
+    if (l.n) l.b[l.n - 1] = '\n';    // also of one that was too long
     if (second >= 0) okm::write_all(second, l.b, l.n);
     if (first >= 0) l.out(first);
     l.n = 0;
