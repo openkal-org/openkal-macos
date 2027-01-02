@@ -20,6 +20,9 @@ inline bool lent() { return openkal_process_lent != 0 && openkal_process_own == 
 // program has now (env.cpp).
 char** environment();
 
+// Where a program that ends itself was, for whoever keeps its reports (observe.cpp).
+void report_abort(const char* msg, okm_uptr len, void* frame);
+
 // For the length of a write, or of a message sent: without the signal this kernel raises where
 // nobody reads (lent.cpp).
 class quietly {

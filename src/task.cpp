@@ -376,34 +376,45 @@ int kal_task_wake(const kal_u32* word, kal_uintptr count, kal_uintptr* woken) {
 // this implementation doing anything to earn it.
 //
 // A function in another context is a handler's (interrupt.cpp), and a handler is installed on 64-bit ARM alone (process.cpp).
+// Which instructions a program may use is asked there alone as well: the other processor answers a program itself.
 #if defined(__aarch64__)
-inline constexpr bool kInterrupts = true;
+inline constexpr bool kInterrupts = true, kInstructions = true;
 #else
-inline constexpr bool kInterrupts = false;
+inline constexpr bool kInterrupts = false, kInstructions = false;
 #endif
 kal_uintptr okm_task_props(void) { return
     KAL_TASK_PROP_PREEMPTIVE | KAL_TASK_PROP_PARALLEL
   | KAL_TASK_PROP_WAIT_TIMEOUT | KAL_TASK_PROP_THREAD_LOCAL
   | KAL_TASK_PROP_PRIORITY
-  | (kInterrupts && !okm::lent() ? KAL_TASK_PROP_INTERRUPT : 0u); }
+  | (kInterrupts && !okm::lent() ? KAL_TASK_PROP_INTERRUPT : 0u)
+  | (kInstructions ? KAL_TASK_PROP_INSTRUCTIONS : 0u); }    // instructions.cpp
 
-// THE PHYSICAL CORES, which this system states as `hw.physicalcpu' beside the
-// processors `hw.ncpu' counts. That name has no fixed number, so the kernel is
-// asked for the number first (`sysctl.name2oid', {0, 3}). Zero is "cannot say".
-kal_uintptr kal_task_cores(void) {
-    static const char name[] = "hw.physicalcpu";
+}  // extern "C"
+
+// A number this system states under a name that has no fixed number of its own: the kernel is asked for that first
+// (`sysctl.name2oid', {0, 3}). False where it has no such name.
+bool okm::stated(const char* name, okm_uptr length_of_name, int& value) {
     int lookup[2] = { 0, 3 };
     int oid[8] = {};
     okm_uptr oid_length = sizeof oid;
     okm_long r = okm::sys(okm::nr_sysctl, reinterpret_cast<okm_long>(lookup), 2,
                           reinterpret_cast<okm_long>(oid), reinterpret_cast<okm_long>(&oid_length),
-                          reinterpret_cast<okm_long>(name), static_cast<okm_long>(sizeof name - 1));
-    if (okm::failed(r) || oid_length < sizeof(int)) return 0;
-    int value = 0;
+                          reinterpret_cast<okm_long>(name), static_cast<okm_long>(length_of_name));
+    if (okm::failed(r) || oid_length < sizeof(int)) return false;
     okm_uptr length = sizeof value;
     r = okm::sys(okm::nr_sysctl, reinterpret_cast<okm_long>(oid), static_cast<okm_long>(oid_length / sizeof(int)),
                  reinterpret_cast<okm_long>(&value), reinterpret_cast<okm_long>(&length), 0, 0);
-    if (okm::failed(r) || value <= 0) return 0;
+    return !okm::failed(r);
+}
+
+extern "C" {
+
+// THE PHYSICAL CORES, which this system states as `hw.physicalcpu' beside the
+// processors `hw.ncpu' counts. Zero is "cannot say".
+kal_uintptr kal_task_cores(void) {
+    static const char name[] = "hw.physicalcpu";
+    int value = 0;
+    if (!okm::stated(name, sizeof name - 1, value) || value <= 0) return 0;
     const kal_uintptr cores = static_cast<kal_uintptr>(value);
     const kal_uintptr processors = kal_task_parallelism();
     return processors && cores > processors ? processors : cores;

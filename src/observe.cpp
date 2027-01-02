@@ -428,6 +428,66 @@ namespace {
 kal_u64 monotonic() { return clock_gettime_nsec_np(4 /* CLOCK_UPTIME_RAW */); }
 }
 
+namespace {
+
+// WHERE A REPORT IS KEPT BESIDE (0.25.14). Whoever starts a program may name a directory in
+// `KAL_REPORTS': the report is written there as well, in a file of its own, named by the
+// program's number. What a program wrote to its error stream is its user's, and whoever
+// keeps account of programs reads nothing of it; this is for them. A directory that cannot be
+// written to is passed over: the program ends as it would have.
+int kept_beside() {
+    constexpr char key[] = "KAL_REPORTS=";
+    for (char** e = okm::environment(); e && *e; ++e) {
+        okm_uptr k = 0;
+        while (key[k] && (*e)[k] == key[k]) ++k;
+        if (key[k]) continue;
+        line path;
+        path.s(*e + k).s("/").dec(static_cast<okm_uptr>(okm::sys(okm::nr_getpid))).s(".report");
+        if (path.n + 1 >= sizeof path.b) return -1;   // a name cut short is another's
+        path.b[path.n] = '\0';
+        const okm_long fd = okm::sys(okm::nr_openat, okm::at_fdcwd, reinterpret_cast<okm_long>(path.b),
+                                     okm::o_wronly | okm::o_creat | okm::o_append | okm::o_cloexec, 0600);
+        return okm::failed(fd) ? -1 : static_cast<int>(fd);
+    }
+    return -1;
+}
+
+void tell(line& l, int first, int second) {
+    if (second >= 0) okm::write_all(second, l.b, l.n);
+    if (first >= 0) l.out(first);
+    l.n = 0;
+}
+
+void tell_frames(frame_regs from, int first, int second) {
+    line l;
+    okm_uptr pcs[64];
+    const int n = walk(from, pcs, 64);
+    for (int i = 0; i < n; ++i) {
+        l.s("openkal:   #").dec(static_cast<okm_uptr>(i)).s(" ").hex(pcs[i]);
+        describe_frame(l, i == 0 ? pcs[i] : pcs[i] - 1);
+        l.s("\n");
+        tell(l, first, second);
+    }
+}
+
+}  // namespace
+
+// A program that ends itself says nothing to its user beyond its message: what C says of
+// `abort'. Where a report is kept, where it came from is in it.
+void okm::report_abort(const char* msg, okm_uptr len, void* frame) {
+    const int beside = okm::lent() ? -1 : kept_beside();
+    if (beside < 0) return;
+    line l;
+    l.s("openkal: abort: ").s(msg ? msg : "", msg ? len : 0);
+    while (l.n && l.b[l.n - 1] == '\n') --l.n;
+    l.s("\n");
+    tell(l, -1, beside);
+    frame_regs here{};
+    here.fp = reinterpret_cast<okm_uptr>(frame);
+    tell_frames(here, -1, beside);
+    okm::sys(okm::nr_close, beside);
+}
+
 extern "C" void okm_fault_handler(int signo, void* info, void* uc) {
     const auto* si = static_cast<const siginfo_head*>(info);
     if (touched(signo, si)) return;
@@ -438,17 +498,12 @@ extern "C" void okm_fault_handler(int signo, void* info, void* uc) {
         g_before[which].handler(signo, info, uc);
         return;
     }
+    const int beside = kept_beside();
     line l;
     l.s("openkal: fault: ").s(fault_name(signo)).s(" at ").hex(si ? si->addr : 0).s("\n");
-    l.out(2);
-    okm_uptr pcs[64];
-    const int n = walk(from_context(uc), pcs, 64);
-    for (int i = 0; i < n; ++i) {
-        l.s("openkal:   #").dec(static_cast<okm_uptr>(i)).s(" ").hex(pcs[i]);
-        describe_frame(l, i == 0 ? pcs[i] : pcs[i] - 1);
-        l.s("\n");
-        l.out(2);
-    }
+    tell(l, 2, beside);
+    tell_frames(from_context(uc), 2, beside);
+    if (beside >= 0) okm::sys(okm::nr_close, beside);
     // The default disposition, and the fault repeats as this system's.
     struct { void* handler; void* tramp; unsigned int mask; int flags; } standard{};
     okm::sys(nr_sigaction, signo, reinterpret_cast<okm_long>(&standard), 0);
