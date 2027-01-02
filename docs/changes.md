@@ -2,6 +2,18 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.25.14 adds (openkal 0.27.13, entry 91)
+
+**Which instructions a program may use** (openkal 0.27.13, `kal_task_instructions`, `KAL_TASK_PROP_INSTRUCTIONS`), on 64-bit ARM: the value
+of an identification register, composed of what this system says of each part of the architecture (`hw.optional.arm.*`).
+
+**What ended a program is kept for whoever started it** (`KAL_REPORTS`, a directory): the report of a fault, which its user reads on the
+error stream, is written there as well, in `<number of the program>.report`. A program that ends itself (`kal_abort`) tells its user its message and
+no more, as C has it of `abort`; there it is written with the frames it came by, so an exception nobody takes says where it was thrown. What
+memory the program held, and the most it did, follows the frames there. A
+directory that cannot be written to changes nothing. A stack that is used up is called that, where the report had named it an access to memory
+that is not there.
+
 ## What 0.25.13 mends and adds (openkal 0.27.12, entry 90)
 
 **Two contexts that make copies at once leave the program able to be asked to end.** `kal_space_start` has the requests to end wait while the

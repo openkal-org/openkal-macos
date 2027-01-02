@@ -11,6 +11,7 @@ extern "C" {
         const okm::quietly without_signal(2);
         okm::write_all(2, msg, len);
     }
+    okm::report_abort(msg, len, __builtin_frame_address(0));
     // The kernel's own means of stopping a program whose state has been
     // declared impossible. A status that no program returns is what makes it
     // distinguishable from an ordinary end, which is what the specification

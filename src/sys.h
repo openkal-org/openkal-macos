@@ -586,4 +586,7 @@ struct terminated {
     }
 };
 
+// A number this system states under a name (task.cpp).
+bool stated(const char* name, okm_uptr length, int& value);
+
 }  // namespace okm

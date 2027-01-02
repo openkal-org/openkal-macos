@@ -12,6 +12,7 @@
 #include "lent.h"
 #include <openkal/debug.h>
 #include <openkal/exec.h>
+#include <openkal/process.h>
 #include <openkal/prof.h>
 #include <openkal/task.h>
 
@@ -36,7 +37,7 @@ constexpr bool kHandlers = false;
 
 // --- writing without a C library ------------------------------------------
 struct line {
-    char b[512]; okm_uptr n = 0;
+    char b[2400]; okm_uptr n = 0;    // the name of a file, and that of a function of as many arguments as there are
     line& s(const char* t) { while (*t && n + 1 < sizeof b) b[n++] = *t++; return *this; }
     line& s(const char* t, okm_uptr len) { for (okm_uptr i = 0; i < len && n + 1 < sizeof b; ++i) b[n++] = t[i]; return *this; }
     line& hex(okm_uptr v) {
@@ -255,7 +256,7 @@ void describe_frame(line& l, okm_uptr pc) {
     if (!locate(pc, w)) return;
     const okm_uptr off = pc - w.start + w.offset;
     l.s(" ").s(w.file, w.flen).s("+").hex(off);
-    char name[256]; okm_uptr nlen = 0, delta = 0;
+    char name[1024]; okm_uptr nlen = 0, delta = 0;
     if (symbol_at(w.file, off, name, sizeof name, nlen, delta)) l.s(" ").s(name, nlen).s("+").hex(delta);
 }
 
@@ -428,6 +429,82 @@ namespace {
 kal_u64 monotonic() { return clock_gettime_nsec_np(4 /* CLOCK_UPTIME_RAW */); }
 }
 
+namespace {
+
+// WHERE A REPORT IS KEPT BESIDE (0.25.14). Whoever starts a program may name a directory in
+// `KAL_REPORTS': the report is written there as well, in a file of its own, named by the
+// program's number. What a program wrote to its error stream is its user's, and whoever
+// keeps account of programs reads nothing of it; this is for them. A directory that cannot be
+// written to is passed over: the program ends as it would have.
+int kept_beside() {
+    constexpr char key[] = "KAL_REPORTS=";
+    for (char** e = okm::environment(); e && *e; ++e) {
+        okm_uptr k = 0;
+        while (key[k] && (*e)[k] == key[k]) ++k;
+        if (key[k]) continue;
+        line path;
+        path.s(*e + k).s("/").dec(static_cast<okm_uptr>(okm::sys(okm::nr_getpid))).s(".report");
+        if (path.n + 1 >= sizeof path.b) return -1;   // a name cut short is another's
+        path.b[path.n] = '\0';
+        const okm_long fd = okm::sys(okm::nr_openat, okm::at_fdcwd, reinterpret_cast<okm_long>(path.b),
+                                     okm::o_wronly | okm::o_creat | okm::o_append | okm::o_cloexec, 0600);
+        return okm::failed(fd) ? -1 : static_cast<int>(fd);
+    }
+    return -1;
+}
+
+void tell(line& l, int first, int second) {
+    if (l.n) l.b[l.n - 1] = '\n';    // also of one that was too long
+    if (second >= 0) okm::write_all(second, l.b, l.n);
+    if (first >= 0) l.out(first);
+    l.n = 0;
+}
+
+// What the program held as it ended, which nobody can ask for afterwards: of the one that keeps account alone.
+void tell_memory(line& l, int beside) {
+    kal_process self{};
+    kal_program_info of{};
+    of.self_size = sizeof of;
+    if (beside < 0 || kal_process_self(&self) != kal_ok || kal_process_info(self, KAL_PINFO_MEMORY, &of) != kal_ok || !(of.present & KAL_PINFO_MEMORY)) return;
+    l.s("openkal: memory: ").dec(static_cast<okm_uptr>(of.memory_bytes)).s(" bytes, at most ").dec(static_cast<okm_uptr>(of.memory_peak_bytes)).s("\n");
+    tell(l, -1, beside);
+}
+
+void tell_frames(frame_regs from, int first, int second) {
+    line l;
+    okm_uptr pcs[64];
+    const int n = walk(from, pcs, 64);
+    for (int i = 0; i < n; ++i) {
+        l.s("openkal:   #").dec(static_cast<okm_uptr>(i)).s(" ").hex(pcs[i]);
+        describe_frame(l, i == 0 && from.pc ? pcs[i] : pcs[i] - 1);   // all but where it stands are where a call returns to
+        l.s("\n");
+        tell(l, first, second);
+    }
+}
+
+}  // namespace
+
+// A program that ends itself says nothing to its user beyond its message: what C says of
+// `abort'. Where a report is kept, where it came from is in it.
+void okm::report_abort(const char* msg, okm_uptr len, void* frame) {
+    const int beside = okm::lent() ? -1 : kept_beside();
+    if (beside < 0) return;
+    line l;
+    l.s("openkal: abort: ").s(msg ? msg : "", msg ? len : 0);
+    while (l.n && l.b[l.n - 1] == '\n') --l.n;
+    l.s("\n");
+    tell(l, -1, beside);
+    frame_regs here{};
+    here.fp = reinterpret_cast<okm_uptr>(frame);
+    tell_frames(here, -1, beside);
+    tell_memory(l, beside);
+    okm::sys(okm::nr_close, beside);
+}
+
+// A STACK THAT IS USED UP is a fault beside the stack pointer, in what lies beneath the stack: nothing else says so here, and
+// a wild address does not fall there but by chance.
+static bool used_up(int signo, okm_uptr at, okm_uptr sp) { return (signo == 11 || signo == 10) && at < sp + 4096 && at + 65536 >= sp; }
+
 extern "C" void okm_fault_handler(int signo, void* info, void* uc) {
     const auto* si = static_cast<const siginfo_head*>(info);
     if (touched(signo, si)) return;
@@ -438,17 +515,14 @@ extern "C" void okm_fault_handler(int signo, void* info, void* uc) {
         g_before[which].handler(signo, info, uc);
         return;
     }
+    const int beside = kept_beside();
     line l;
-    l.s("openkal: fault: ").s(fault_name(signo)).s(" at ").hex(si ? si->addr : 0).s("\n");
-    l.out(2);
-    okm_uptr pcs[64];
-    const int n = walk(from_context(uc), pcs, 64);
-    for (int i = 0; i < n; ++i) {
-        l.s("openkal:   #").dec(static_cast<okm_uptr>(i)).s(" ").hex(pcs[i]);
-        describe_frame(l, i == 0 ? pcs[i] : pcs[i] - 1);
-        l.s("\n");
-        l.out(2);
-    }
+    const bool stack = si && used_up(signo, si->addr, from_context(uc).sp);
+    l.s("openkal: fault: ").s(stack ? "the stack is exhausted" : fault_name(signo)).s(" at ").hex(si ? si->addr : 0).s("\n");
+    tell(l, 2, beside);
+    tell_frames(from_context(uc), 2, beside);
+    tell_memory(l, beside);
+    if (beside >= 0) okm::sys(okm::nr_close, beside);
     // The default disposition, and the fault repeats as this system's.
     struct { void* handler; void* tramp; unsigned int mask; int flags; } standard{};
     okm::sys(nr_sigaction, signo, reinterpret_cast<okm_long>(&standard), 0);
