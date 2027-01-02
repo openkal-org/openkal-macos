@@ -74,7 +74,7 @@ UTest a_report_is_kept{"a_report_is_kept_beside", [] {
     const std::string reports = where;
 #if defined(__aarch64__)
     const auto fault = ends("fault", reports);
-    expect(WIFSIGNALED(fault.status) && fault.files == 1 && fault.kept == fault.said && fault.kept.starts_with("openkal: fault: ") && fault.kept.contains("leads_there") && fault.kept.contains("leads_on") && each_line_is_one(fault.kept)) << fault.kept << fault.said;
+    expect(WIFSIGNALED(fault.status) && fault.files == 1 && fault.kept.starts_with(fault.said) && fault.kept.contains("\nopenkal: memory: ") && !fault.said.contains("memory: ") && fault.kept.starts_with("openkal: fault: ") && fault.kept.contains("leads_there") && fault.kept.contains("leads_on") && each_line_is_one(fault.kept)) << fault.kept << fault.said;
     std::filesystem::remove_all(reports), std::filesystem::create_directory(reports);
 #endif
     const auto abort = ends("abort", reports);
